@@ -484,9 +484,15 @@ window.SCENARIO_EXPLORER_DATA = {
     parts.forEach((word,i)=>tx.appendChild(create('tspan',{x:0,y:startY+i*lineHeight},word)));
     g.appendChild(tx);
   }
+  // Imported domains have no hand-tuned entry above; follow the same placement rules by angle.
+  function themeOffsetFromAngle(angle){
+    const r=angle*Math.PI/180,c=Math.cos(r),s=Math.sin(r);
+    if(Math.abs(c)<0.3)return [0,s<0?-43:35,'middle'];
+    return [c>0?30:-30,s>0.3?15:s<-0.3?-12:-8,c>0?'start':'end'];
+  }
   function labelForTheme(g,t){
-    const [dx,dy,anchor]=themeOffsets[t.id];
-    const lines=themeLines[t.id];
+    const [dx,dy,anchor]=themeOffsets[t.id]||themeOffsetFromAngle(t.angle);
+    const lines=themeLines[t.id]||wrapName(t.name,12);
     const tx=create('text',{class:'theme-label',x:dx,y:dy,'text-anchor':anchor});
     lines.forEach((word,i)=> tx.appendChild(create('tspan',{x:dx,dy:i===0?0:17},word)));
     g.appendChild(tx);
