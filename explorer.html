@@ -589,7 +589,17 @@ window.SCENARIO_EXPLORER_DATA = {
         .attr('cx',cx).attr('cy',cy).attr('r',17).style('opacity',0).remove();
     }
   }
+  // Redrawing replaces SVG nodes; keep keyboard focus on the same node (or Back) instead of dropping it to <body>.
   function drawGraph(instant=false){
+    const active=document.activeElement;
+    const focusedId=active&&el.svg.contains(active)?active.getAttribute('data-node-id'):null;
+    renderGraph(instant);
+    if(focusedId===null)return;
+    const node=[...el.svg.querySelectorAll('.node-click[data-node-id]')].find(n=>n.getAttribute('data-node-id')===focusedId&&n.getAttribute('tabindex')==='0');
+    if(node)node.focus({preventScroll:true});
+    else if(!el.resetFocus.hidden)el.resetFocus.focus({preventScroll:true});
+  }
+  function renderGraph(instant=false){
     const previous=snapshotPositions();
     if(state.rootSignal){drawTopicGraph(instant,previous);return;}
     const focus=activeIds();
