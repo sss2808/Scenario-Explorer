@@ -28,6 +28,8 @@ These were found or confirmed while stabilizing the Excel import on top of the o
 - Import is local only. Nothing is uploaded, and only datasets marked `synthetic` are accepted.
 - The scenario photos are the four portfolio photos, reused in turn for imported futures. They are illustrations, not evidence, and say so in their alt text.
 
+- Text containing `javascript:`, `<script` or `<iframe` is rejected even in plain descriptions. All imported text is escaped before display, so this is a conservative policy that can refuse harmless wording.
+
 ## Not covered by these tests
 
 - Real Windows Chrome file picker and a real phone (tests used Chromium with phone screen sizes and touch).
