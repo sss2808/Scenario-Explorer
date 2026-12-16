@@ -90,3 +90,45 @@ test('JSON import enforces the workbook rules: synthetic only, ISO date, text li
   assert.ok(mutate(p=>p.project.title='x'.repeat(4001)).some(e=>e.message.includes('oversized')));
   assert.equal(mutate(()=>{}).length,0);
 });
+
+test('optional foresight columns: sources, ratings, directions and milestones', () => {
+  const t = copy();
+  Object.assign(t.Signals[0], {Source: 'https://example.org/a; INT-07 (interview)', Impact: '5', Uncertainty: '4.0'});
+  Object.assign(t.Signals[1], {Impact: '', Uncertainty: ''});
+  Object.assign(t.Scenarios[0], {'Signal directions': 'sig-1 grows; sig-2: down, sig-3 flips',
+    Milestones: '2027: Pilot [sig-1, sig-2]; Common rules'});
+  const result = model.normalizeRows(t);
+  assert.equal(result.errors.length, 0, JSON.stringify(result.errors));
+  const p = result.packet, source = model.toSource(p);
+  assert.equal(source.signals[0].impact, 5);
+  assert.equal(source.signals[0].uncertainty, 4);
+  assert.equal(source.signals[1].impact, null);
+  assert.match(source.signals[0].source, /INT-07/);
+  assert.deepEqual({...p.scenarios[0].directions}, {'sig-1': 'grows', 'sig-2': 'fades', 'sig-3': 'flips'});
+  assert.deepEqual(JSON.parse(JSON.stringify(p.scenarios[0].milestones)), [{when: '2027', text: 'Pilot', signals: ['sig-1', 'sig-2']}, {when: '', text: 'Common rules', signals: []}]);
+  assert.equal(model.validatePacket(JSON.parse(JSON.stringify(p))).length, 0);
+});
+
+test('optional foresight columns are checked when filled', () => {
+  const t = copy();
+  t.Signals[0].Impact = '7';
+  t.Signals[1].Uncertainty = 'high';
+  t.Scenarios[0]['Signal directions'] = 'sig-1 maybe; sig-99 grows';
+  t.Scenarios[1].Milestones = 'Soon: Pilot [sig-99]';
+  const cols = errors(t).map(e => e.column + ':' + e.message);
+  assert.ok(cols.some(c => c.startsWith('Impact:')), cols.join('|'));
+  assert.ok(cols.some(c => c.startsWith('Uncertainty:')));
+  assert.ok(cols.some(c => c.startsWith('Signal directions:') && /maybe/.test(c)));
+  assert.ok(cols.some(c => c.startsWith('Signal directions:') && /sig-99/.test(c)));
+  assert.ok(cols.some(c => c.startsWith('Milestones:') && /sig-99/.test(c)));
+});
+
+test('hand-edited JSON with bad foresight fields is rejected', () => {
+  const p = model.normalizeRows(copy()).packet;
+  const bad = JSON.parse(JSON.stringify(p));
+  bad.signals[0].impact = 9;
+  bad.scenarios[0].directions = {'sig-1': 'sideways'};
+  const issues = model.validatePacket(bad);
+  assert.ok(issues.some(e => e.column === 'impact'));
+  assert.ok(issues.some(e => e.column === 'directions'));
+});

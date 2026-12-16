@@ -50,7 +50,7 @@ async function parity(browser){
     await ref.goto(REF);await cur.goto(BASE);await settle(ref);await settle(cur);
     // V73 changes link colours (primary-domain rule) and adds a linked-signal list to the domain panel on purpose.
     // Parity therefore paints every link in the same neutral style and hides that list in both pages: everything else must still match pixel for pixel.
-    const mask='.network-edge{stroke:#a9b2ba!important;stroke-width:.9px!important;stroke-opacity:.4!important;transition:none!important}.linked-signals{display:none!important}';
+    const mask='.network-edge{stroke:#a9b2ba!important;stroke-width:.9px!important;stroke-opacity:.4!important;transition:none!important}.linked-signals,.backcast{display:none!important}';
     // The centre photo occasionally rasterizes a few pixels differently between page loads (seen on unchanged main too),
     // so a failing pair is re-shot after a reload, up to 3 times, before the difference counts.
     const shot=async p=>{await p.addStyleTag({content:mask});return p.screenshot();};
@@ -212,6 +212,73 @@ async function v74(browser){
   await restore(dp);await d.close();
 }
 
+// V75: sources, impact/uncertainty, directions per future, PNG export, backcasting path, guided tour.
+async function v75(browser){
+  const ctx=await browser.newContext({viewport:{width:1440,height:900},acceptDownloads:true});const p=await ctx.newPage();
+  const st=()=>p.evaluate(()=>__scenarioExplorer.getState());
+  await p.goto(BASE);await settle(p);
+  const portfolio=await p.evaluate(()=>({radii:[...new Set([...document.querySelectorAll('.signals-layer .node-circle')].map(c=>c.getAttribute('r')))],
+    marks:document.querySelectorAll('.direction-mark').length,impactHidden:document.getElementById('impact-filter').hidden}));
+  check('v75: portfolio keeps its original dots, no arrows, no impact filter',portfolio.radii.length===1&&portfolio.radii[0]==='10.8'&&portfolio.marks===0&&portfolio.impactHidden,JSON.stringify(portfolio));
+  await p.click('#scenario-options button >> nth=3');await settle(p);
+  const milestones=await p.$$eval('.backcast-path li',l=>l.map(x=>x.textContent));
+  check('v75: Ideal shows an illustrative path from today with 3 milestones',milestones.length===4&&/2026/.test(milestones[0])&&/Ideal/.test(milestones[3]),milestones.length+' steps');
+  await p.click('.backcast-path .linked-signal-list button >> nth=0');await settle(p);
+  check('v75: a milestone signal opens its network',(await st()).topicRoot==='s40');
+  check('v75: the signal network reads as a futures wheel (direct and knock-on rings)',(await p.$$eval('.wheel-label',l=>l.map(x=>x.textContent).join('|'))).includes('DIRECT EFFECTS'));
+  // Guided tour
+  await p.goto(BASE);await settle(p);
+  await p.click('#refine-toggle');await p.click('#tour-start');await settle(p);
+  const steps=[];let guard=0;
+  while(guard++<10){steps.push({t:await p.textContent('#tour-title'),m:(await st()).mode});const label=await p.textContent('#tour-card .tour-next');await p.click('#tour-card .tour-next');await settle(p);if(label==='Finish')break;}
+  check('v75: the tour walks through overview, domain, signal, futures, preferred future and tools',steps.length===6&&steps[1].m==='theme'&&steps[2].m==='topic'&&steps[4].m==='scenario',steps.map(x=>x.m).join(','));
+  check('v75: finishing the tour closes it and returns to the opening view',!(await p.isVisible('#tour-card'))&&(await st()).scenario==='Baseline'&&(await st()).mode==='scenario');
+  await p.goto('about:blank');await p.goto(BASE+'#tour');await settle(p);
+  check('v75: #tour in the address starts the tour',await p.isVisible('#tour-card'));
+  await p.keyboard.press('Escape');await settle(p);
+  check('v75: Escape exits the tour',!(await p.isVisible('#tour-card'))&&(await st()).mode==='scenario');
+  // Export PNG
+  await p.click('#refine-toggle');
+  const [dl]=await Promise.all([p.waitForEvent('download',{timeout:15000}),p.click('#export-png')]);
+  const file=OUT+'v75-export.png';await dl.saveAs(file);const buf=fs.readFileSync(file);
+  const w=buf.readUInt32BE(16),h=buf.readUInt32BE(20);
+  check('v75: Save view as image downloads a 2x PNG of the network',buf.slice(1,4).toString()==='PNG'&&w===2000&&h===(800+64+40)*2,`${dl.suggestedFilename()} ${w}x${h}`);
+  // Imported foresight fields
+  await openImport(p,path.join(FX,'foresight-fields.xlsx'));await apply(p);
+  const imp=await p.evaluate(()=>({r0:document.querySelector('[data-node-id="s0"] .node-circle').getAttribute('r'),r1:document.querySelector('[data-node-id="s1"] .node-circle').getAttribute('r'),
+    r5:document.querySelector('[data-node-id="s5"] .node-circle').getAttribute('r'),unc:document.querySelector('[data-node-id="s0"]').classList.contains('is-uncertain'),
+    marks:[...document.querySelectorAll('.direction-mark')].map(m=>m.textContent).join(''),filter:!document.getElementById('impact-filter').hidden}));
+  check('v75: impact sets dot size (5 bigger, 1 smaller, blank unchanged)',Number(imp.r0)>Number(imp.r5)&&Number(imp.r1)<Number(imp.r5)&&imp.r5==='10.8',JSON.stringify(imp));
+  check('v75: high uncertainty shows a dashed outline',imp.unc);
+  check('v75: directions show as arrows in the first future',imp.marks==='↑↓⇄',imp.marks);
+  check('v75: impact filter appears when the workbook has ratings',imp.filter);
+  const chips=await p.$$eval('.linked-signals .linked-signal-list button',b=>b.map(x=>x.textContent));
+  check('v75: the future panel lists the signals that change there',chips.length===3,chips.join(' / '));
+  await p.hover('[data-node-id="s0"] .node-circle');
+  check('v75: hover card says how the signal changes in this future',/grows in/.test(await p.textContent('#node-tooltip')));
+  await p.mouse.move(2,2);
+  await p.click('[data-node-id="s0"] .node-circle');await settle(p);
+  const panel=await p.evaluate(()=>({links:[...document.querySelectorAll('.source-list a')].map(a=>a.getAttribute('href')+'|'+a.rel+'|'+a.textContent),
+    items:[...document.querySelectorAll('.source-list li')].map(l=>l.textContent),pills:[...document.querySelectorAll('.meta-pill')].map(x=>x.textContent),
+    dirs:[...document.querySelectorAll('.signal-direction-list li')].map(l=>l.textContent)}));
+  check('v75: sources show web links as links and research IDs as text',panel.links.length===1&&/noopener/.test(panel.links[0])&&/example\.org/.test(panel.links[0])&&panel.items.includes('INT-07 (interview)')&&panel.items.includes('Workshop W2'),JSON.stringify(panel.items));
+  check('v75: signal panel shows impact, uncertainty and how it changes across futures',panel.pills.includes('Impact 5 / 5')&&panel.pills.includes('Uncertainty 4 / 5')&&panel.dirs.some(d=>/Grows in/.test(d)),JSON.stringify(panel));
+  await p.keyboard.press('Escape');await settle(p);
+  await p.click('#refine-toggle');await p.selectOption('#impact-select','4');await settle(p);
+  check('v75: impact filter keeps only highly rated signals and goes into the link',(await st()).count===1&&(await p.evaluate(()=>location.hash)).includes('impact=4'));
+  await p.click('#reset-filters');await settle(p);
+  check('v75: Reset filters clears the impact filter',(await st()).count===12&&(await p.inputValue('#impact-select'))==='0');
+  await p.click('#scenario-options button >> nth=2');await settle(p);
+  check('v75: imported milestones show as a path in the preferred future',(await p.$$eval('.backcast-path li',l=>l.length))===4);
+  const kept=await p.evaluate(()=>{const c=window.ScenarioWorkbookModel.current;return c.signals[0].source.length>0&&c.signals[0].impact===5&&c.scenarios[0].directions.s0==='grows'&&c.scenarios[2].milestones.length===3;});
+  check('v75: the saved dataset (and Export JSON) keeps the new fields',kept);
+  await restore(p);
+  await openImport(p,path.join(FX,'foresight-bad-values.xlsx'));
+  const diag=await p.textContent('#workbook-diagnostics');
+  check('v75: bad ratings, directions and unknown signal IDs are reported by cell',/Impact/.test(diag)&&/Signal directions/.test(diag)&&/s99/.test(diag),diag.slice(0,200).replace(/\n/g,' / '));
+  await ctx.close();
+}
+
 async function keyboard(browser){
   const ctx=await browser.newContext({viewport:{width:1440,height:900}});const p=await ctx.newPage();
   await p.goto(BASE);await settle(p);
@@ -335,7 +402,7 @@ async function resetAndRecovery(browser){
 (async()=>{
   const browser=await chromium.launch();
   const only=process.env.ONLY;
-  for(const section of [parity,quickWins,v74,keyboard,mobile,fixtures,resetAndRecovery].filter(f=>!only||f.name===only)){
+  for(const section of [parity,quickWins,v74,v75,keyboard,mobile,fixtures,resetAndRecovery].filter(f=>!only||f.name===only)){
     try{await section(browser);}catch(e){check(section.name+' crashed',false,e.message.split('\n')[0]);}
   }
   await browser.close();
