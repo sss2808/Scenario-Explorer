@@ -107,6 +107,111 @@ async function quickWins(browser){
   await ctx.close();
 }
 
+// V74: search, Escape, panel arrows label, shareable links, legend, zoom, ring arrow keys, dense labels.
+async function v74(browser){
+  const ctx=await browser.newContext({viewport:{width:1440,height:900}});const p=await ctx.newPage();
+  const st=()=>p.evaluate(()=>__scenarioExplorer.getState());
+  await p.goto(BASE);await settle(p);
+  check('v74: default view has no URL hash',(await p.evaluate(()=>location.hash))==='');
+  await p.click('#refine-toggle');await p.fill('#signal-search','cyber');await settle(p);
+  let s=await st();check('v74: search narrows the signals',s.count>=1&&s.count<5,`${s.count} shown`);
+  check('v74: search shows in the URL and marks Refine as filtered',(await p.evaluate(()=>location.hash)).includes('q=cyber')&&await p.$eval('#refine-toggle',e=>e.classList.contains('is-filtered')));
+  await p.click('#reset-filters');await settle(p);
+  s=await st();check('v74: Reset filters clears the search',s.count===40&&(await p.inputValue('#signal-search'))==='');
+  // Ring navigation
+  await p.focus('[data-node-id="trust"]');
+  const ring=[];for(let i=0;i<8;i++){ring.push(await p.evaluate(()=>document.activeElement.getAttribute('data-node-id')));await p.keyboard.press('ArrowRight');}
+  check('v74: ArrowRight visits all 8 domains clockwise and wraps',new Set(ring).size===8&&(await p.evaluate(()=>document.activeElement.getAttribute('data-node-id')))==='trust',ring.join(','));
+  await p.keyboard.press('ArrowLeft');
+  check('v74: ArrowLeft goes anticlockwise',(await p.evaluate(()=>document.activeElement.getAttribute('data-node-id')))===ring[7]);
+  await p.focus('.signals-layer .node-click[tabindex="0"]');await p.keyboard.press('End');
+  const last=await p.evaluate(()=>document.activeElement.getAttribute('data-node-id'));await p.keyboard.press('Home');
+  const first=await p.evaluate(()=>document.activeElement.getAttribute('data-node-id'));
+  check('v74: Home/End jump to the ends of the signal ring',first!==last&&/^s\d\d$/.test(first)&&/^s\d\d$/.test(last),`${first}..${last}`);
+  check('v74: only one signal is a Tab stop',(await p.$$eval('.signals-layer .node-click[tabindex="0"]',n=>n.length))===1);
+  // Escape steps back out of a signal network
+  await p.click('[data-node-id="trust"] .node-circle');await settle(p);
+  await p.click('[data-node-id="s04"] .node-circle');await settle(p);
+  check('v74: panel arrows in a signal network say where they go',(await p.textContent('#panel-view-label'))==='Explore futures');
+  const hash=await p.evaluate(()=>location.hash);
+  check('v74: a signal network is written to the URL',hash==='#signal=s04',hash);
+  await p.keyboard.press('Escape');await settle(p);
+  s=await st();check('v74: Escape returns from a signal network to the previous view',!s.topicRoot&&s.mode==='theme'&&s.selected==='trust',JSON.stringify({m:s.mode,sel:s.selected}));
+  // Shareable link opens the same view in a fresh page
+  await p.click('#steep-toggle');await p.click('#steep-filters input >> nth=1');await p.click('#steep-toggle');await settle(p);
+  const link=await p.evaluate(()=>location.href);
+  const q=await ctx.newPage();await q.goto(link);await settle(q);
+  const s2=await q.evaluate(()=>__scenarioExplorer.getState());
+  check('v74: a copied link reopens the same domain and filters',s2.mode==='theme'&&s2.selected==='trust'&&s2.count===(await st()).count,link.split('#')[1]);
+  await q.goto(BASE+'#future=ideal');await settle(q);
+  check('v74: a link can open a future',(await q.evaluate(()=>__scenarioExplorer.getState().scenario))==='Ideal');
+  await q.goto(BASE+'#signal=s09&focus=s01');await settle(q);
+  let s3=await q.evaluate(()=>__scenarioExplorer.getState());
+  check('v74: a link can open a signal network, and Back leaves it',s3.topicRoot==='s09');
+  await q.click('#clear-selection');await settle(q);
+  check('v74: Back from a linked signal network returns to the futures view',!(await q.evaluate(()=>__scenarioExplorer.getState().topicRoot)));
+  await q.goto(BASE+'#steep=');await settle(q);
+  check('v74: a link with every STEEP box unchecked reopens with no signals',(await q.evaluate(()=>__scenarioExplorer.getState().count))===0);
+  await q.goto(BASE+'#domain=trust&future=ideal');await settle(q);
+  s3=await q.evaluate(()=>__scenarioExplorer.getState());
+  check('v74: a domain link keeps the selected future (centre image)',s3.mode==='theme'&&s3.scenario==='Ideal');
+  await q.goto(BASE+'#signal=s04&q=zzz');await settle(q);
+  check('v74: a signal network link opens even when a filter hides its root',(await q.evaluate(()=>__scenarioExplorer.getState().topicRoot))==='s04');
+  await q.goto(BASE+'#signal=nope&domain=<x>&steep=Bogus');await settle(q);
+  s3=await q.evaluate(()=>__scenarioExplorer.getState());
+  check('v74: unknown ids in a link fall back safely',s3.mode==='scenario'&&s3.count===40,JSON.stringify({m:s3.mode,c:s3.count}));
+  await q.close();
+  // Legend
+  await p.goto(BASE);await settle(p);
+  await p.click('#refine-toggle');await p.click('#legend-toggle');
+  check('v74: the legend opens and takes focus',await p.isVisible('#legend-panel')&&(await p.evaluate(()=>document.activeElement.className))==='legend-close');
+  await p.keyboard.press('Escape');
+  check('v74: Escape closes the legend',!(await p.isVisible('#legend-panel')));
+  await p.click('#refine-toggle');await p.click('#copy-link');
+  await p.waitForFunction(()=>/Link copied|Copy the address bar/.test(document.getElementById('copy-link').textContent),null,{timeout:4000}).catch(()=>{});
+  check('v74: Copy link gives feedback',/Link copied|Copy the address bar/.test(await p.textContent('#copy-link')),await p.textContent('#copy-link'));
+  // Ctrl + wheel (trackpad pinch) zoom and reset; plain wheel does not zoom
+  await p.keyboard.press('Escape');
+  const box=await p.$eval('.svg-stage',e=>{const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};});
+  await p.mouse.move(box.x,box.y);await p.mouse.wheel(0,-300);await p.waitForTimeout(200);
+  check('v74: plain scrolling does not zoom',(await p.evaluate(()=>__scenarioExplorer.getZoom()))===1);
+  await p.keyboard.down('Control');await p.mouse.wheel(0,-25);await p.keyboard.up('Control');await p.waitForTimeout(300);
+  const k=await p.evaluate(()=>__scenarioExplorer.getZoom());
+  check('v74: Ctrl + scroll zooms in and shows Reset zoom',k>1&&await p.isVisible('#zoom-reset'),`k=${k.toFixed(2)}`);
+  await p.click('[data-node-id="trust"] .node-circle');await settle(p);
+  check('v74: nodes can still be clicked while zoomed',(await st()).selected==='trust');
+  await p.click('#zoom-reset');await p.waitForTimeout(800);
+  check('v74: Reset zoom returns to the full view',(await p.evaluate(()=>__scenarioExplorer.getZoom()))===1&&!(await p.isVisible('#zoom-reset'))&&(await p.$eval('#radial-network',e=>e.style.transform))==='');
+  await ctx.close();
+  // Two-finger pinch on a phone, through raw touch events.
+  const m=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});const mp=await m.newPage();
+  await mp.goto(BASE);await settle(mp);
+  const r=await mp.$eval('.svg-stage',e=>{const b=e.getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2};});
+  const cdp=await m.newCDPSession(mp);
+  const touch=(type,pts)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:pts.map(([x,y],i)=>({x,y,id:i}))});
+  await touch('touchStart',[[r.x-20,r.y],[r.x+20,r.y]]);
+  for(let d=20;d<=90;d+=10)await touch('touchMove',[[r.x-d,r.y],[r.x+d,r.y]]);
+  await touch('touchEnd',[]);await mp.waitForTimeout(300);
+  const mk=await mp.evaluate(()=>__scenarioExplorer.getZoom());
+  check('v74: two-finger pinch zooms the network on a phone',mk>1.5,`k=${mk.toFixed(2)}`);
+  fs.writeFileSync(OUT+'v74-phone-pinched.png',await mp.screenshot());
+  await mp.tap('#zoom-reset');await mp.waitForTimeout(800);
+  const before=await mp.evaluate(()=>scrollY);
+  await touch('touchStart',[[r.x,r.y+100]]);for(let d=10;d<=200;d+=20)await touch('touchMove',[[r.x,r.y+100-d]]);await touch('touchEnd',[]);await mp.waitForTimeout(500);
+  check('v74: one finger on the network still scrolls the page when not zoomed',(await mp.evaluate(()=>scrollY))>before&&(await mp.evaluate(()=>__scenarioExplorer.getZoom()))===1);
+  await m.close();
+  // Dense labels on the 80-domain / 800-signal fixture
+  const d=await browser.newContext({viewport:{width:1440,height:900}});const dp=await d.newPage();
+  await dp.goto(BASE);await settle(dp);await openImport(dp,path.join(FX,'max-80-800-30-30.xlsx'));await apply(dp);
+  const dense=await dp.evaluate(()=>{const v=[...document.querySelectorAll('.is-signal .outer-label')].filter(t=>getComputedStyle(t).display!=='none').length;return {v,cls:document.getElementById('radial-network').getAttribute('class')};});
+  check('v74: 800 signals show only focused names, not all 800',dense.v<=40&&/is-dense-signals/.test(dense.cls),JSON.stringify(dense));
+  fs.writeFileSync(OUT+'v74-dense-800.png',await dp.screenshot());
+  const id=await dp.$eval('.signals-layer .node-click:not(.is-hidden)',n=>n.getAttribute('data-node-id'));
+  await dp.hover(`[data-node-id="${id}"] .node-circle`,{force:true});
+  check('v74: hovering a signal in a dense network shows its name',await dp.$eval(`[data-node-id="${id}"] .outer-label`,t=>getComputedStyle(t).display!=='none'));
+  await restore(dp);await d.close();
+}
+
 async function keyboard(browser){
   const ctx=await browser.newContext({viewport:{width:1440,height:900}});const p=await ctx.newPage();
   await p.goto(BASE);await settle(p);
@@ -114,7 +219,9 @@ async function keyboard(browser){
     const r=a.getBoundingClientRect();return {id:a.id||a.getAttribute('data-node-id')||a.textContent.trim().slice(0,30),visible:r.width>0&&r.height>0};});
   const seen=[];let hidden=[];
   for(let i=0;i<70;i++){await p.keyboard.press('Tab');const f=await focused();if(!f)break;seen.push(f.id);if(!f.visible)hidden.push(f.id);}
-  check('keyboard: Tab reaches toolbar, all 48 nodes and the panel, with nothing invisible focused',seen.length>=60&&!hidden.length,`${seen.length} stops, invisible: ${hidden.join(',')||'none'}`);
+  // V74: each ring is one Tab stop (roving tabindex); arrow keys move around it (checked in v74()).
+  const nodeStops=seen.filter(id=>/^s\d\d$/.test(id)||['trust','technical','supplier','workflow','risk','ai','procurement','service'].includes(id));
+  check('keyboard: Tab reaches toolbar, one stop per ring and the panel, with nothing invisible focused',nodeStops.length===2&&seen.includes('panel-body')&&!hidden.length,`${seen.length} stops (${nodeStops.join(',')}), invisible: ${hidden.join(',')||'none'}`);
   await p.focus('[data-node-id="trust"]');await p.keyboard.press('Enter');await settle(p);
   let f=await focused();check('keyboard: Enter on a domain keeps focus on that domain',f&&f.id==='trust',JSON.stringify(f));
   await p.focus('[data-node-id="s01"]');await p.keyboard.press('Enter');await settle(p);
@@ -228,7 +335,7 @@ async function resetAndRecovery(browser){
 (async()=>{
   const browser=await chromium.launch();
   const only=process.env.ONLY;
-  for(const section of [parity,quickWins,keyboard,mobile,fixtures,resetAndRecovery].filter(f=>!only||f.name===only)){
+  for(const section of [parity,quickWins,v74,keyboard,mobile,fixtures,resetAndRecovery].filter(f=>!only||f.name===only)){
     try{await section(browser);}catch(e){check(section.name+' crashed',false,e.message.split('\n')[0]);}
   }
   await browser.close();
