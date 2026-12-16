@@ -82,3 +82,11 @@ test('overlong names are rejected so labels stay inside the network',()=>{
   const t=copy();t.Signals[0].Name='x'.repeat(61);
   assert.ok(errors(t).some(e=>e.sheet==='Signals'&&e.column==='Name'));
 });
+test('JSON import enforces the workbook rules: synthetic only, ISO date, text limits',()=>{
+  const good=model.normalizeRows(tabs()).packet;
+  const mutate=f=>{const p=JSON.parse(JSON.stringify(good));f(p);return model.validatePacket(p);};
+  assert.ok(mutate(p=>p.project.distribution='confidential').some(e=>e.column==='Distribution status'));
+  assert.ok(mutate(p=>p.project.referenceDate='soon').some(e=>e.column==='Reference date'));
+  assert.ok(mutate(p=>p.project.title='x'.repeat(4001)).some(e=>e.message.includes('oversized')));
+  assert.equal(mutate(()=>{}).length,0);
+});

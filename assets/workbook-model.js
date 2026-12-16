@@ -120,6 +120,11 @@
       });
     }
     if(issues.length)return issues;
+    // The same rules the workbook path applies, for JSON that skipped normalizeRows.
+    if(p.distribution!=='synthetic')issues.push(diagnostic('Project',2,'Distribution status','Only synthetic fictional imports are permitted'));
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(p.referenceDate))issues.push(diagnostic('Project',2,'Reference date','Use YYYY-MM-DD'));
+    const texts=v=>typeof v==='string'?[v]:v&&typeof v==='object'?Object.values(v).flatMap(texts):[];
+    if(texts(packet).some(unsafe))issues.push(diagnostic('Project',2,'A','Unsafe or oversized text'));
     for(const [name,arr] of [['Domains',domains],['Signals',signals],['Scenarios',scenarios],['Checkpoints',windows]]) {
       if(!Array.isArray(arr)||!arr.length)issues.push(diagnostic(name,2,'A','At least one record required'));
       const seen=new Set();
@@ -206,7 +211,10 @@
       if(errors.length){bridge.error=errors;global.sessionStorage.removeItem(STORAGE);}
       else {bridge.current=parsed;bridge.active=true;global.SCENARIO_EXPLORER_DATA=toSource(parsed);}
     }
-  } catch(error){bridge.error=[diagnostic('Project',2,'A','Saved dataset could not be loaded')];}
+  } catch(error){
+    bridge.error=[diagnostic('Project',2,'A','Saved dataset could not be loaded')];
+    try{global.sessionStorage.removeItem(STORAGE);}catch(_){}
+  }
   bridge.apply=function(packet){const errors=validatePacket(packet);if(errors.length)return errors;
     global.sessionStorage.setItem(STORAGE,JSON.stringify(packet));global.location.reload();return [];
   };
