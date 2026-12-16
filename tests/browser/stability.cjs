@@ -225,7 +225,7 @@ async function v75(browser){
   check('v75: Ideal shows an illustrative path from today with 3 milestones',milestones.length===4&&/2026/.test(milestones[0])&&/Ideal/.test(milestones[3]),milestones.length+' steps');
   await p.click('.backcast-path .linked-signal-list button >> nth=0');await settle(p);
   check('v75: a milestone signal opens its network',(await st()).topicRoot==='s40');
-  check('v75: the signal network reads as a futures wheel (direct and knock-on rings)',(await p.$$eval('.wheel-label',l=>l.map(x=>x.textContent).join('|'))).includes('DIRECT EFFECTS'));
+  check('v75: the signal network reads as a futures wheel (closest and wider rings)',(await p.$$eval('.wheel-label',l=>l.map(x=>x.textContent).join('|'))).includes('CLOSEST EFFECTS'));
   // Guided tour
   await p.goto(BASE);await settle(p);
   await p.click('#refine-toggle');await p.click('#tour-start');await settle(p);

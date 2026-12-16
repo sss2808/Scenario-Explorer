@@ -801,12 +801,13 @@ window.SCENARIO_EXPLORER_DATA = {
     const innerPos=new Map(inner.map((s,i)=>[s.id,polar(-90+i*360/inner.length,innerRadius)]));
     const outerPos=new Map(outer.map((s,i)=>[s.id,polar(-113+i*360/outer.length,radius)]));
     svg.replaceChildren(create('circle',{class:'outer-ring',cx,cy,r:radius}),create('circle',{class:'inner-ring',cx,cy,r:116}));
-    // V75 futures-wheel reading: faint bands and ring labels for direct (1st-order) and knock-on (2nd-order) effects.
+    // V75 futures-wheel reading. The inner ring holds at most 8 signals (most shared domains), so further direct links
+    // can sit on the outer ring with knock-on links: the labels say closest / wider rather than 1st / 2nd order.
     const wheel=create('g',{class:'futures-wheel','aria-hidden':'true'}),wdefs=create('defs');
     wheel.append(create('circle',{class:'wheel-band wheel-band-1',cx,cy,r:innerRadius}),create('circle',{class:'wheel-band wheel-band-2',cx,cy,r:radius}));
     [['fw-arc-1',186],['fw-arc-2',236]].forEach(([id,r])=>wdefs.appendChild(create('path',{id,d:`M ${cx-r} ${cy} A ${r} ${r} 0 0 1 ${cx+r} ${cy}`})));
     wheel.appendChild(wdefs);
-    [['fw-arc-1','① DIRECT EFFECTS'],['fw-arc-2','② KNOCK-ON EFFECTS']].forEach(([id,label])=>{
+    [['fw-arc-1','① CLOSEST EFFECTS'],['fw-arc-2','② WIDER EFFECTS']].forEach(([id,label])=>{
       const t=create('text',{class:'wheel-label'}),tp=create('textPath',{href:'#'+id,startOffset:'50%','text-anchor':'middle'},label);t.appendChild(tp);wheel.appendChild(t);});
     svg.appendChild(wheel);
     const edges=create('g',{'aria-hidden':'true'});svg.appendChild(edges);
@@ -856,7 +857,7 @@ window.SCENARIO_EXPLORER_DATA = {
     el.content.innerHTML='<button class="back-link" data-action="back">← Previous network</button><h3>'+htmlEscape(chosen.description||(window.ScenarioWorkbookModel?.active?'No signal description supplied.':'An illustrative signal affecting equipment procurement.'))+'</h3>'
       +'<p>Connected system domains: '+htmlEscape(connectedThemes(chosen).map(id=>themeById.get(id)?.name).filter(Boolean).join(', '))+'.</p>'
       +foresightHtml(chosen)
-      +'<p>Read this as a futures wheel. ① Direct effects: signals that share a domain with this change. ② Knock-on effects: signals linked to those, one step further out. Select an inner signal to focus its links, or an outer one to make it the centre.</p>'
+      +'<p>Read this as a futures wheel. ① Closest effects: up to eight signals sharing the most domains with this change. ② Wider effects: other signals linked to it or to those, one step further out. Select an inner signal to focus its links, or an outer one to make it the centre.</p>'
       +'<p class="detail-disclaimer">These connections represent interpreted domain associations, not validated causal relationships.</p>';
     el.panelContext.textContent='Return to the previous network or explore another connected topic.';el.viewLabel.textContent='Explore futures';
   }
