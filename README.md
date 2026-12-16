@@ -40,6 +40,10 @@ The import accepts the following worksheets: `Project`, `Domains`, `Signals`, `L
 
 **No merge/deploy/CI** without independent exact-HEAD acceptance and separate owner release permission.
 
+## Browser stability tests and known limitations
+
+`tests/browser/stability.cjs` checks pixel parity of the default view against reference commit `f1b3a99`, keyboard-only use, phone and tablet layouts before and after an import, 34 Excel/JSON fixtures (including LibreOffice re-saved files, Excel date cells, empty, corrupt and hand-edited files, and 1 to 80 domains), Reset filters, Restore portfolio and recovery from a saved import that cannot be drawn. Run it like `import-acceptance.cjs` (serve this repo on :4174 and `f1b3a99` on :4175). See [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) for what these tests do not cover.
+
 ## Focused source/fixture tests
 
 Run `npm test` (or `node --test tests/workbook/*.test.mjs`) with Node 20+; this suite uses only built-in Node modules and does **not** need `npm install`, a package lock or network access. It validates workbook rows, stable IDs, structural links, future names, dynamic windows and diagnostic failures. Separate observed browser testing still needs to verify real `.xlsx` selection, ZIP/XML parsing, preview/apply, SVG redraw, keyboard and mobile fidelity against the owner portfolio reference.
