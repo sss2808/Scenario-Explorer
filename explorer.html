@@ -201,7 +201,7 @@ button:disabled{opacity:.35;cursor:not-allowed}
 
 /* V73 quick wins: hover link preview, linked-signal list, visible filter count. */
 .network-edge.is-preview{stroke:#5fb2ff;stroke-width:1.35;stroke-opacity:.9}
-.hover-card.is-anchored{bottom:auto;white-space:nowrap}
+.hover-card.is-anchored{bottom:auto;width:max-content}
 .linked-signals{margin:0 0 4px}
 .linked-signal-list{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px}
 .linked-signal-list button{border:1px solid #505c6e;background:transparent;color:#cddaf0;border-radius:30px;padding:5px 10px;font:500 11px/1.3 var(--body)}
@@ -550,8 +550,8 @@ window.SCENARIO_EXPLORER_DATA = {
     el.svg.querySelectorAll('.network-edge[data-edge]').forEach(edge=>{
       const id=edge.getAttribute('data-edge');
       let hit=false;
-      if(kind==='signal')hit=id.startsWith(item.id+'/');
-      else if(id.startsWith('t-'))hit=false;
+      if(edge.classList.contains('theme-link'))hit=false; // domain-to-domain links are not previewed
+      else if(kind==='signal')hit=id.startsWith(item.id+'/');
       else{
         const cut=id.lastIndexOf('/');
         hit=id.slice(cut+1)===item.id&&visible(signals.find(s=>s.id===id.slice(0,cut))||{});
