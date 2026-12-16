@@ -198,6 +198,18 @@ button:disabled{opacity:.35;cursor:not-allowed}
 .explorer-fullscreen-button[aria-pressed="true"] .expand-arrows{display:none}
 .explorer-fullscreen-button[aria-pressed="true"] .shrink-arrows{display:block}
 @media(max-width:760px){.inline-filters .explorer-fullscreen-button{flex-basis:30px;min-width:30px;width:30px;height:30px}}
+
+/* V73 quick wins: hover link preview, linked-signal list, visible filter count. */
+.network-edge.is-preview{stroke:#5fb2ff;stroke-width:1.35;stroke-opacity:.9}
+.hover-card.is-anchored{bottom:auto;width:max-content}
+.linked-signals{margin:0 0 4px}
+.linked-signal-list{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px}
+.linked-signal-list button{border:1px solid #505c6e;background:transparent;color:#cddaf0;border-radius:30px;padding:5px 10px;font:500 11px/1.3 var(--body)}
+.linked-signal-list button:hover{border-color:#9dceff;color:#fff;background:#232b36}
+.linked-signal-list button.is-primary{border-color:#3d7fc4;color:#e3f0ff}
+.linked-signals-note{font-size:11px;color:#8997a8;margin:0 0 6px}
+.filter-count-visible{align-self:center;white-space:nowrap;font:500 11px var(--display);color:#9fcaff;padding:0 4px}
+@media(max-width:450px){.filter-count-visible{font-size:10px;padding:0 2px}}
 </style>
 </head>
 <body>
@@ -433,11 +445,9 @@ window.SCENARIO_EXPLORER_DATA = {
           state.mode==='signal' ? state.selected===s.id :
           (state.mode==='theme'?state.selected===tid:
           state.mode==='scenario'?scenarios[state.scenarioIndex].focus.includes(tid):false));
-        const accent=highlighted && k===0 && (
-          state.mode==='signal' ||
-          (state.mode==='theme' && s.index%5===0) ||
-          (state.mode==='scenario' && s.index%7===0)
-        );
+        // Blue marks the link to a signal's primary domain (domain and signal views); grey marks its other domains.
+        // Scenario views keep every signal link grey so the opening view stays close to the original.
+        const accent=highlighted && k===0 && state.mode!=='scenario';
         edges.push({id:s.id+'/'+tid, d:pathBetween(posSignal(s),posTheme(t),.13+k*.06),
           cls:'network-edge'+(accent?' is-highlight':highlighted?' is-related':focus.hasFocus?' is-dim':''),kind:'signal'});
       });
@@ -528,11 +538,28 @@ window.SCENARIO_EXPLORER_DATA = {
     g.addEventListener('keydown',event=>{
       if(event.key==='Enter'||event.key===' '){event.preventDefault();activateNode(kind,item);}
     });
-    g.addEventListener('mouseenter',()=>showTooltip(item,kind));
-    g.addEventListener('mouseleave',hideTooltip);
-    g.addEventListener('focus',()=>showTooltip(item,kind));
-    g.addEventListener('blur',hideTooltip);
+    g.addEventListener('mouseenter',()=>{showTooltip(item,kind,g);previewLinks(item,kind);});
+    g.addEventListener('mouseleave',()=>{hideTooltip();clearPreview();});
+    g.addEventListener('focus',()=>{showTooltip(item,kind,g);if(g.matches(':focus-visible'))previewLinks(item,kind);});
+    g.addEventListener('blur',()=>{hideTooltip();clearPreview();});
   }
+  // Hover (or keyboard focus) previews a node's links without redrawing the graph.
+  function previewLinks(item,kind){
+    clearPreview();
+    if(kind==='signal'&&!visible(item))return;
+    el.svg.querySelectorAll('.network-edge[data-edge]').forEach(edge=>{
+      const id=edge.getAttribute('data-edge');
+      let hit=false;
+      if(edge.classList.contains('theme-link'))hit=false; // domain-to-domain links are not previewed
+      else if(kind==='signal')hit=id.startsWith(item.id+'/');
+      else{
+        const cut=id.lastIndexOf('/');
+        hit=id.slice(cut+1)===item.id&&visible(signals.find(s=>s.id===id.slice(0,cut))||{});
+      }
+      if(hit)edge.classList.add('is-preview');
+    });
+  }
+  function clearPreview(){el.svg.querySelectorAll('.network-edge.is-preview').forEach(e=>e.classList.remove('is-preview'));}
   function insertNodes(layer,items,kind,focus){
     if(window.d3){
       window.d3.select(layer).selectAll('g').data(items,d=>d.id).join('g')
@@ -627,6 +654,7 @@ window.SCENARIO_EXPLORER_DATA = {
     el.filterCount.textContent=`${count} of ${signals.length} signals`;
     const hasFilter=count!==signals.length;
     el.filterDot.hidden=!hasFilter;
+    showFilterCount(hasFilter);
     el.resetFocus.hidden=state.trail.length===0;
     animateGraph(previous,null,instant);
   }
@@ -687,6 +715,7 @@ window.SCENARIO_EXPLORER_DATA = {
     el.shown.textContent=String(inner.length+outer.length);
     el.filterCount.textContent=(inner.length+outer.length)+' connected signals';
     el.filterDot.hidden=signals.filter(visible).length===signals.length;
+    showFilterCount(!el.filterDot.hidden);
     el.resetFocus.hidden=false;el.resetFocus.textContent='← Back';
     el.status.textContent='Exploring '+root.name;
   }
@@ -699,6 +728,8 @@ window.SCENARIO_EXPLORER_DATA = {
       +'<p class="detail-disclaimer">These connections represent interpreted domain associations, not validated causal relationships.</p>';
     el.panelContext.textContent='Return to the previous network or explore another connected topic.';el.viewLabel.textContent='Topic';
   }
+  // The count is read by screen readers at all times; it becomes visible only while a filter hides signals.
+  function showFilterCount(on){el.filterCount.classList.toggle('sr-only',!on);el.filterCount.classList.toggle('filter-count-visible',on);}
   function togglePanel(){
     state.panelOpen=!state.panelOpen;el.workspace.classList.toggle('is-panel-hidden',!state.panelOpen);
     el.panelToggle.textContent=state.panelOpen?'›':'‹';
@@ -707,7 +738,19 @@ window.SCENARIO_EXPLORER_DATA = {
   }
   function setEmbedMode(){state.embedded=true;document.documentElement.classList.add('is-embedded');if(state.panelOpen)togglePanel();}
 
-  function showTooltip(item,kind){el.tooltip.textContent=`${kind==='theme'?'System domain':'Illustrative signal'} · ${item.name}`;el.tooltip.hidden=false;}
+  function showTooltip(item,kind,node){
+    el.tooltip.textContent=`${kind==='theme'?'System domain':'Illustrative signal'} · ${item.name}`;el.tooltip.hidden=false;
+    const circle=node?.querySelector('.node-circle'),pane=el.tooltip.offsetParent;
+    if(!circle||!pane){el.tooltip.classList.remove('is-anchored');el.tooltip.style.left=el.tooltip.style.top='';return;}
+    // Place the card beside the node, flipping left/up near the pane edges.
+    const c=circle.getBoundingClientRect(),b=pane.getBoundingClientRect();
+    el.tooltip.classList.add('is-anchored');
+    const w=el.tooltip.offsetWidth,h=el.tooltip.offsetHeight,gap=10;
+    let x=c.right-b.left+gap,y=c.top-b.top-h-gap/2;
+    if(x+w>b.width-8)x=c.left-b.left-w-gap;
+    if(y<8)y=c.bottom-b.top+gap/2;
+    el.tooltip.style.left=Math.max(8,x)+'px';el.tooltip.style.top=Math.max(8,Math.min(y,b.height-h-8))+'px';
+  }
   function hideTooltip(){el.tooltip.hidden=true;}
   const htmlEscape=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const paragraphs = list=>list.map(p=>`<p>${htmlEscape(p)}</p>`).join('');
@@ -726,8 +769,13 @@ window.SCENARIO_EXPLORER_DATA = {
       const t=themeById.get(state.selected);
       el.title.textContent=t.name;el.subtitle.textContent=t.subtitle;el.eyebrow.textContent='';
       const count=signals.filter(s=>connectedThemes(s).includes(t.id)&&visible(s)).length;
+      const linked=signals.filter(s=>connectedThemes(s).includes(t.id)&&visible(s))
+        .sort((a,b)=>(a.primary===t.id?0:1)-(b.primary===t.id?0:1)||a.index-b.index);
       el.content.innerHTML=`<h3>${htmlEscape(t.lead)}</h3>${paragraphs(t.paragraphs)}`
         +contextSections(t)
+        +(linked.length?`<div class="linked-signals"><div class="detail-divider"></div><h4 class="detail-subhead">Linked signals (${linked.length})</h4>`
+          +`<p class="linked-signals-note">Outlined in blue: this is the signal's main domain. Select a signal to explore its network.</p>`
+          +`<div class="linked-signal-list">${linked.map(s=>`<button type="button" data-signal="${htmlEscape(s.id)}"${s.primary===t.id?' class="is-primary"':''}>${htmlEscape(s.name)}</button>`).join('')}</div></div>`:'')
         +`<p class="detail-disclaimer">${count} visible connected signals. Network associations are illustrative and require source validation before publication.</p>`
         +`<div class="detail-divider"></div><button class="back-link" data-action="scenario">Explore the structural scenarios →</button>`;
       el.panelContext.textContent='Select an outer signal to examine its relationships.';
@@ -769,6 +817,7 @@ window.SCENARIO_EXPLORER_DATA = {
       el.content.appendChild(disclosure);
     }
     if(resetScroll)el.panelBody.scrollTop=0;
+    el.content.querySelectorAll('[data-signal]').forEach(button=>button.addEventListener('click',()=>openTopic(button.dataset.signal)));
     el.content.querySelectorAll('[data-action]').forEach(button=>button.addEventListener('click',()=>{
       if(button.dataset.action==='scenario')select('scenario',null,0);
       else restorePrevious();

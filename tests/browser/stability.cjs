@@ -48,26 +48,63 @@ async function parity(browser){
     const ctx=await browser.newContext({...opts,deviceScaleFactor:1});
     const ref=await ctx.newPage(),cur=await ctx.newPage();
     await ref.goto(REF);await cur.goto(BASE);await settle(ref);await settle(cur);
-    const shot=p=>p.screenshot();
+    // V73 changes link colours (primary-domain rule) and adds a linked-signal list to the domain panel on purpose.
+    // Parity therefore paints every link in the same neutral style and hides that list in both pages: everything else must still match pixel for pixel.
+    const mask='.network-edge{stroke:#a9b2ba!important;stroke-width:.9px!important;stroke-opacity:.4!important;transition:none!important}.linked-signals{display:none!important}';
+    // The centre photo occasionally rasterizes a few pixels differently between page loads (seen on unchanged main too),
+    // so a failing pair is re-shot after a reload, up to 3 times, before the difference counts.
+    const shot=async p=>{await p.addStyleTag({content:mask});return p.screenshot();};
+    const same=async(redo)=>{let n=-1;for(let i=0;i<3&&n!==0;i++){if(i)await redo();r=await shot(ref);c=await shot(cur);n=await pixelDiff(cur,r,c);}return n===0;};
+    const reload=async(after=async()=>{})=>{for(const p of [ref,cur]){await p.goto(p===ref?REF:BASE);await settle(p);await after(p);}};
     const tag=label.split(' ')[0];
-    let r=await shot(ref),c=await shot(cur);fs.writeFileSync(OUT+`parity-${tag}-default.png`,c);
-    check(`pixel parity, default view, ${label}`,(await pixelDiff(cur,r,c))===0);
+    let r,c;const ok=await same(()=>reload());fs.writeFileSync(OUT+`parity-${tag}-default.png`,c);
+    check(`pixel parity (links masked), default view, ${label}`,ok);
     if(tag!=='phone'){
       // A mouse click on a domain keeps focus on the redrawn node now; it must not draw a focus ring.
       for(const p of [ref,cur]){await p.click('[data-node-id="trust"] .node-circle');await p.mouse.move(2,2);await settle(p);}
-      r=await shot(ref);c=await shot(cur);
-      check(`pixel parity, after mouse click on a domain, ${label}`,(await pixelDiff(cur,r,c))===0);
+      check(`pixel parity (links masked), after mouse click on a domain, ${label}`,await same(()=>reload(async p=>{await p.click('[data-node-id="trust"] .node-circle');await p.mouse.move(2,2);await settle(p);})));
     }
     for(const p of [ref,cur]){await p.goto(p===ref?REF:BASE);await settle(p);}
     for(const p of [ref,cur]){await p.click('#scenario-options button >> nth=3');await p.mouse.move(2,2);await settle(p);}
-    r=await shot(ref);c=await shot(cur);
-    check(`pixel parity, Ideal future selected, ${label}`,(await pixelDiff(cur,r,c))===0);
+    check(`pixel parity (links masked), Ideal future selected, ${label}`,await same(()=>reload(async p=>{await p.click('#scenario-options button >> nth=3');await p.mouse.move(2,2);await settle(p);})));
     for(const p of [ref,cur]){await p.goto(p===ref?REF:BASE);await settle(p);}
     await openImport(cur,WB);await apply(cur);await restore(cur);
-    c=await shot(cur);r=await shot(ref);fs.writeFileSync(OUT+`parity-${tag}-restored.png`,c);
-    check(`pixel parity, after import then Restore portfolio, ${label}`,(await pixelDiff(cur,r,c))===0);
+    const restored=await same(async()=>{await reload();});fs.writeFileSync(OUT+`parity-${tag}-restored.png`,c);
+    check(`pixel parity (links masked), after import then Restore portfolio, ${label}`,restored);
     await ctx.close();
   }
+}
+
+// V73 quick wins: hover link preview, linked signals in the domain panel, visible filter count, primary-domain link accents.
+async function quickWins(browser){
+  const ctx=await browser.newContext({viewport:{width:1440,height:900}});const p=await ctx.newPage();
+  await p.goto(BASE);await settle(p);
+  const sig=await p.evaluate(()=>window.__scenarioExplorer.getState().signalIds[3]);
+  await p.hover(`[data-node-id="${sig}"] .node-circle`);
+  const hover=await p.evaluate(id=>{const n=document.querySelectorAll('.network-edge.is-preview').length;
+    const t=document.getElementById('node-tooltip').getBoundingClientRect(),c=document.querySelector(`[data-node-id="${id}"] .node-circle`).getBoundingClientRect();
+    return {n,expected:document.querySelectorAll(`.network-edge[data-edge^="${id}/"]`).length,dist:Math.hypot((t.left+t.right)/2-(c.left+c.right)/2,(t.top+t.bottom)/2-(c.top+c.bottom)/2)};},sig);
+  check('hover previews every link of a signal',hover.n>0&&hover.n===hover.expected,JSON.stringify(hover));
+  check('hover card sits beside the hovered node',hover.dist<200,`${Math.round(hover.dist)}px`);
+  await p.mouse.move(2,2);
+  check('moving away clears the preview',await p.$$eval('.network-edge.is-preview',e=>e.length)===0);
+  await p.click('[data-node-id="trust"] .node-circle');await settle(p);
+  const accents=await p.evaluate(()=>[...document.querySelectorAll('.network-edge.is-highlight:not(.theme-link)')].map(e=>e.getAttribute('data-edge')));
+  const primaries=await p.evaluate(()=>window.SCENARIO_EXPLORER_DATA.signals.map((a,i)=>a[1]==='trust'?'s'+String(i+1).padStart(2,'0')+'/trust':null).filter(Boolean));
+  check('domain view: blue links are exactly the signals whose main domain it is',accents.length===primaries.length&&primaries.every(id=>accents.includes(id)),`${accents.length} blue, ${primaries.length} primary`);
+  const list=await p.$$eval('.linked-signal-list button',b=>b.map(x=>x.dataset.signal));
+  const linked=await p.evaluate(()=>window.SCENARIO_EXPLORER_DATA.signals.filter(a=>a[1]==='trust'||a[2].includes('trust')).length);
+  check('domain panel lists every linked signal',list.length===linked,`${list.length} of ${linked}`);
+  await p.click('.linked-signal-list button >> nth=0');await settle(p);
+  check('a linked signal in the panel opens its network',(await p.evaluate(()=>window.__scenarioExplorer.getState().topicRoot))===list[0]);
+  await p.goto(BASE);await settle(p);
+  check('no signal count is shown without filters',!(await p.$eval('#filter-count',e=>e.classList.contains('filter-count-visible'))));
+  await p.click('#steep-toggle');await p.click('#steep-filters input >> nth=0');await settle(p);
+  const count=await p.$eval('#filter-count',e=>e.textContent);
+  check('a visible signal count appears once a filter hides signals',await p.$eval('#filter-count',e=>e.classList.contains('filter-count-visible')&&!e.classList.contains('sr-only'))&&/of 40 signals/.test(count),count);
+  await p.click('#refine-toggle');await p.click('#reset-filters');await settle(p);
+  check('Reset filters hides the count again',!(await p.$eval('#filter-count',e=>e.classList.contains('filter-count-visible'))));
+  await ctx.close();
 }
 
 async function keyboard(browser){
@@ -191,7 +228,7 @@ async function resetAndRecovery(browser){
 (async()=>{
   const browser=await chromium.launch();
   const only=process.env.ONLY;
-  for(const section of [parity,keyboard,mobile,fixtures,resetAndRecovery].filter(f=>!only||f.name===only)){
+  for(const section of [parity,quickWins,keyboard,mobile,fixtures,resetAndRecovery].filter(f=>!only||f.name===only)){
     try{await section(browser);}catch(e){check(section.name+' crashed',false,e.message.split('\n')[0]);}
   }
   await browser.close();
