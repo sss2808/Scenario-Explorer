@@ -4,6 +4,7 @@
   const VERSION = 'scenario-explorer.radial.v1';
   const STEEP = ['Social','Technological','Economic','Environmental','Political'];
   const CLASSES = ['Emerging signal','Structural driver','Decision practice'];
+  const NAME_MAX = 60;
   const ID = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
   const TABS = ['Project','Domains','Signals','Links','Scenarios','Checkpoints'];
   const HEADER = {
@@ -38,6 +39,11 @@
       distribution:field('Project',p,'Distribution status',true).toLowerCase(),
       evidenceNote:field('Project',p,'Evidence note',false)
     };
+    // Excel turns a typed date into a serial day number; accept it as the calendar date it shows.
+    if(/^\d{5}(\.0+)?$/.test(project.referenceDate)){
+      const serial=Number(project.referenceDate);
+      if(serial>=20000&&serial<=80000)project.referenceDate=new Date(Date.UTC(1899,11,30)+serial*86400000).toISOString().slice(0,10);
+    }
     if(project.distribution!=='synthetic')errors.push(diagnostic('Project',p.__row||2,'Distribution status','Only synthetic fictional imports are permitted'));
     if(!/^\d{4}-\d{2}-\d{2}$/.test(project.referenceDate))errors.push(diagnostic('Project',p.__row||2,'Reference date','Use YYYY-MM-DD'));
     function idField(sheet,row,key) {
@@ -92,6 +98,33 @@
     const domains=packet.domains||[],signals=packet.signals||[],links=packet.links||[],
       scenarios=packet.scenarios||[],windows=packet.checkpoints||[];
     function cell(sheet,i,col){return tabs&&tabs[sheet]&&tabs[sheet][i]?(tabs[sheet][i].__row||i+2):i+2;}
+    // Exported JSON can be edited by hand: check shapes before anything reads them, so bad files get diagnostics, not crashes.
+    const isText=v=>typeof v==='string',isTextList=v=>Array.isArray(v)&&v.every(isText);
+    const shape={
+      Domains:[['domains'],{name:isText,lead:isText,subtitle:isText,risk:isText,response:isText,question:isText,paragraphs:isTextList,angle:Number.isFinite}],
+      Signals:[['signals'],{name:isText,primary:isText,steep:isText,windowId:isText,classification:isText,description:isText}],
+      Links:[['links'],{from:isText,to:isText,type:isText}],
+      Scenarios:[['scenarios'],{name:isText,kind:isText,subtitle:isText,lead:isText,risk:isText,response:isText,watch:isText,paragraphs:isTextList,focus:isTextList}],
+      Checkpoints:[['checkpoints'],{label:isText,order:Number.isInteger}]
+    };
+    const p=packet.project;
+    if(!p||typeof p!=='object'||!['title','focalQuestion','referenceDate','distribution'].every(k=>isText(p[k]))||(p.evidenceNote!==undefined&&!isText(p.evidenceNote)))
+      issues.push(diagnostic('Project',2,'A','Project fields must be text'));
+    for(const [sheet,[[key],fields]] of Object.entries(shape)){
+      const arr=packet[key];
+      if(arr!==undefined&&!Array.isArray(arr)){issues.push(diagnostic(sheet,2,'A','Expected a list of records'));continue;}
+      (arr||[]).forEach((o,i)=>{
+        if(!o||typeof o!=='object'||Array.isArray(o)||!isText(o.id)){issues.push(diagnostic(sheet,cell(sheet,i),'ID','Record must be an object with a text ID'));return;}
+        for(const [field,ok] of Object.entries(fields))if(!ok(o[field]))issues.push(diagnostic(sheet,cell(sheet,i),field,'Missing or wrong type'));
+        if(isText(o.name)&&o.name.length>NAME_MAX)issues.push(diagnostic(sheet,cell(sheet,i),'Name','Names are limited to '+NAME_MAX+' characters so labels fit the network'));
+      });
+    }
+    if(issues.length)return issues;
+    // The same rules the workbook path applies, for JSON that skipped normalizeRows.
+    if(p.distribution!=='synthetic')issues.push(diagnostic('Project',2,'Distribution status','Only synthetic fictional imports are permitted'));
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(p.referenceDate))issues.push(diagnostic('Project',2,'Reference date','Use YYYY-MM-DD'));
+    const texts=v=>typeof v==='string'?[v]:v&&typeof v==='object'?Object.values(v).flatMap(texts):[];
+    if(texts(packet).some(unsafe))issues.push(diagnostic('Project',2,'A','Unsafe or oversized text'));
     for(const [name,arr] of [['Domains',domains],['Signals',signals],['Scenarios',scenarios],['Checkpoints',windows]]) {
       if(!Array.isArray(arr)||!arr.length)issues.push(diagnostic(name,2,'A','At least one record required'));
       const seen=new Set();
@@ -178,7 +211,10 @@
       if(errors.length){bridge.error=errors;global.sessionStorage.removeItem(STORAGE);}
       else {bridge.current=parsed;bridge.active=true;global.SCENARIO_EXPLORER_DATA=toSource(parsed);}
     }
-  } catch(error){bridge.error=[diagnostic('Project',2,'A','Saved dataset could not be loaded')];}
+  } catch(error){
+    bridge.error=[diagnostic('Project',2,'A','Saved dataset could not be loaded')];
+    try{global.sessionStorage.removeItem(STORAGE);}catch(_){}
+  }
   bridge.apply=function(packet){const errors=validatePacket(packet);if(errors.length)return errors;
     global.sessionStorage.setItem(STORAGE,JSON.stringify(packet));global.location.reload();return [];
   };
