@@ -66,3 +66,17 @@ while i>=0:
     if data[i+46:i+46+nl]==b'xl/worksheets/sheet2.xml': struct.pack_into('<I',data,i+24,600)
     i=data.find(b'PK\x01\x02',i+4)
 open(bomb,'wb').write(data)
+
+# V75 optional foresight columns (Signals: Source, Impact, Uncertainty; Scenarios: Signal directions, Milestones).
+def foresight(bad=False):
+    wb=book(5,12,3,3,name='Foresight')
+    sg=wb['Signals']; sg['H1']='Source'; sg['I1']='Impact'; sg['J1']='Uncertainty'
+    sg['H2']='https://example.org/fictional-report; INT-07 (interview); Workshop W2'; sg['I2']=7 if bad else 5; sg['J2']=4
+    sg['I3']=1; sg['J3']=1; sg['I4']=3; sg['H5']='Survey S-12'
+    sc=wb['Scenarios']; sc['K1']='Signal directions'; sc['L1']='Milestones'
+    sc['K2']='s0 maybe; s99 grows' if bad else 's0 grows; s1 fades; s2 flips'
+    sc['K4']='s3 grows'
+    sc['L4']='2027: Shared records pilot [s0, s2]; 2029: Common evidence rules [s99]' if bad else '2027: Shared records pilot [s0, s2]; 2029: Common evidence rules; Everyone uses the shared record'
+    return wb
+save(foresight(),'foresight-fields.xlsx')
+save(foresight(bad=True),'foresight-bad-values.xlsx')

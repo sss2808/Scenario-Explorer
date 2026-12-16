@@ -15,6 +15,10 @@
     Scenarios:['Scenario ID','Name','Kind','Subtitle','Lead','Narrative','Risk','Response','Watch','Focus domain IDs'],
     Checkpoints:['Window ID','Label','Order']
   };
+  // Optional columns (V75). Workbooks without them still import; values are checked when present.
+  const OPTIONAL={Signals:['Source','Impact','Uncertainty'],Scenarios:['Signal directions','Milestones']};
+  const DIRECTIONS={grows:'grows',up:'grows',rises:'grows',fades:'fades',down:'fades',declines:'fades',flips:'flips',flip:'flips',reverses:'flips'};
+  const SOURCE_MAX=600;
   function diagnostic(sheet,row,column,message){return {sheet,row,column,message};}
   function clean(value){return value === null || value === undefined ? '' : String(value).trim();}
   function unsafe(value){return value.length>4000 || /<\s*\/?\s*(script|iframe)|javascript:|data:text\/html/i.test(value);}
@@ -72,8 +76,38 @@
       steep:field('Signals',r,'STEEP',true),
       windowId:field('Signals',r,'Time window ID',true),
       classification:field('Signals',r,'Classification',true),
-      description:field('Signals',r,'Description',false)
+      description:field('Signals',r,'Description',false),
+      source:field('Signals',r,'Source',false),
+      impact:rating('Signals',r,'Impact'),
+      uncertainty:rating('Signals',r,'Uncertainty')
     }));
+    function rating(sheet,row,col){
+      const text=field(sheet,row,col,false);if(!text)return null;
+      const n=Number(text);
+      if(!Number.isInteger(n)||n<1||n>5){errors.push(diagnostic(sheet,row.__row||2,col,'Use a whole number from 1 to 5, or leave blank'));return null;}
+      return n;
+    }
+    // "s01 grows; s04 fades, s09 flips" -> {s01:'grows',s04:'fades',s09:'flips'}
+    function directions(sheet,row,col){
+      const text=field(sheet,row,col,false),out=Object.create(null);
+      for(const part of text.split(/[;,\n]+/).map(x=>x.trim()).filter(Boolean)){
+        const m=part.match(/^([^\s:=]+)\s*[:=]?\s*(\S+)$/),dir=m&&DIRECTIONS[m[2].toLowerCase()];
+        if(!m||!dir){errors.push(diagnostic(sheet,row.__row||2,col,'Write each entry as "signal-ID grows", "fades" or "flips": '+part.slice(0,40)));continue;}
+        out[m[1]]=dir;
+      }
+      return out;
+    }
+    // "2028: Shared records pilot [s01, s04]; 2031: Common evidence standard" -> [{when,text,signals}]
+    function milestones(sheet,row,col){
+      const text=field(sheet,row,col,false),out=[];
+      for(const part of text.split(/[;\n]+/).map(x=>x.trim()).filter(Boolean)){
+        const m=part.match(/^(?:([^:\[\]]{1,30}):\s*)?([^\[\]]+?)\s*(?:\[([^\]]*)\])?$/);
+        if(!m){errors.push(diagnostic(sheet,row.__row||2,col,'Write each milestone as "when: what [signal-IDs]": '+part.slice(0,40)));continue;}
+        out.push({when:(m[1]||'').trim(),text:m[2].trim(),signals:toList(m[3]||'')});
+      }
+      if(out.length>12)errors.push(diagnostic(sheet,row.__row||2,col,'Use at most 12 milestones'));
+      return out;
+    }
     const links=tabs.Links.map(r=>({
       id:idField('Links',r,'Link ID'),from:field('Links',r,'From ID',true),to:field('Links',r,'To ID',true),
       type:field('Links',r,'Relation type',true)
@@ -85,7 +119,9 @@
       lead:field('Scenarios',r,'Lead',true),
       paragraphs:field('Scenarios',r,'Narrative',true).split(/\n+/).filter(Boolean),
       risk:field('Scenarios',r,'Risk',false),response:field('Scenarios',r,'Response',false),
-      watch:field('Scenarios',r,'Watch',false),focus:toList(field('Scenarios',r,'Focus domain IDs',true))
+      watch:field('Scenarios',r,'Watch',false),focus:toList(field('Scenarios',r,'Focus domain IDs',true)),
+      directions:directions('Scenarios',r,'Signal directions'),
+      milestones:milestones('Scenarios',r,'Milestones')
     }));
     const packet={schemaVersion:VERSION,distributionClass:'synthetic',syntheticExample:true,project,domains,signals,links,scenarios,checkpoints};
     errors.push(...validatePacket(packet,tabs));
@@ -100,11 +136,14 @@
     function cell(sheet,i,col){return tabs&&tabs[sheet]&&tabs[sheet][i]?(tabs[sheet][i].__row||i+2):i+2;}
     // Exported JSON can be edited by hand: check shapes before anything reads them, so bad files get diagnostics, not crashes.
     const isText=v=>typeof v==='string',isTextList=v=>Array.isArray(v)&&v.every(isText);
+    const optText=v=>v===undefined||isText(v),optRating=v=>v===undefined||v===null||(Number.isInteger(v)&&v>=1&&v<=5);
+    const optMilestones=v=>v===undefined||(Array.isArray(v)&&v.length<=12&&v.every(m=>m&&typeof m==='object'&&isText(m.when)&&isText(m.text)&&isTextList(m.signals)));
+    const optDirections=v=>v===undefined||(v&&typeof v==='object'&&!Array.isArray(v)&&Object.values(v).every(d=>['grows','fades','flips'].includes(d)));
     const shape={
       Domains:[['domains'],{name:isText,lead:isText,subtitle:isText,risk:isText,response:isText,question:isText,paragraphs:isTextList,angle:Number.isFinite}],
-      Signals:[['signals'],{name:isText,primary:isText,steep:isText,windowId:isText,classification:isText,description:isText}],
+      Signals:[['signals'],{name:isText,primary:isText,steep:isText,windowId:isText,classification:isText,description:isText,source:optText,impact:optRating,uncertainty:optRating}],
       Links:[['links'],{from:isText,to:isText,type:isText}],
-      Scenarios:[['scenarios'],{name:isText,kind:isText,subtitle:isText,lead:isText,risk:isText,response:isText,watch:isText,paragraphs:isTextList,focus:isTextList}],
+      Scenarios:[['scenarios'],{name:isText,kind:isText,subtitle:isText,lead:isText,risk:isText,response:isText,watch:isText,paragraphs:isTextList,focus:isTextList,directions:optDirections,milestones:optMilestones}],
       Checkpoints:[['checkpoints'],{label:isText,order:Number.isInteger}]
     };
     const p=packet.project;
@@ -156,6 +195,7 @@
       if(!STEEP.includes(s.steep))issues.push(diagnostic('Signals',cell('Signals',i),'STEEP','Choose a valid STEEP dimension'));
       if(!CLASSES.includes(s.classification))issues.push(diagnostic('Signals',cell('Signals',i),'Classification','Unknown classification'));
       if(!s.name)issues.push(diagnostic('Signals',cell('Signals',i),'Name','Signal name required'));
+      if(s.source&&s.source.length>SOURCE_MAX)issues.push(diagnostic('Signals',cell('Signals',i),'Source','Sources are limited to '+SOURCE_MAX+' characters'));
     }
     for(const [i,l] of links.entries()){
       const fromOk=(l.type==='signal-domain'&&sig.has(l.from))||(l.type==='domain-domain'&&dom.has(l.from));
@@ -169,6 +209,8 @@
       if(!s.name||!s.lead)issues.push(diagnostic('Scenarios',cell('Scenarios',i),'Name / Lead','Scenario needs name and lead'));
       if(!s.focus.length)issues.push(diagnostic('Scenarios',cell('Scenarios',i),'Focus domain IDs','At least one domain ID required'));
       for(const id of s.focus)if(!dom.has(id))issues.push(diagnostic('Scenarios',cell('Scenarios',i),'Focus domain IDs','Unknown domain: '+id));
+      for(const m of s.milestones||[])for(const id of m.signals)if(!sig.has(id))issues.push(diagnostic('Scenarios',cell('Scenarios',i),'Milestones','Unknown signal: '+id));
+      for(const id of Object.keys(s.directions||{}))if(!sig.has(id))issues.push(diagnostic('Scenarios',cell('Scenarios',i),'Signal directions','Unknown signal: '+id));
     }
     const json=JSON.stringify(packet);
     if(json.length>524288)issues.push(diagnostic('Project',2,'A','Dataset exceeds 512 KB local limit'));
@@ -184,7 +226,8 @@
       themes:packet.domains.map(d=>({id:d.id,name:d.name,angle:d.angle,lead:d.lead,subtitle:d.subtitle,
         paragraphs:d.paragraphs,risk:d.risk,response:d.response,question:d.question})),
       signals:packet.signals.map(s=>({id:s.id,name:s.name,primary:s.primary,related:related.get(s.id)||[],
-        steep:s.steep,horizon:windowById.get(s.windowId).label,classification:s.classification,description:s.description})),
+        steep:s.steep,horizon:windowById.get(s.windowId).label,classification:s.classification,description:s.description,
+        source:s.source||'',impact:s.impact??null,uncertainty:s.uncertainty??null})),
       links:packet.links.filter(l=>l.type==='domain-domain').map(l=>[l.from,l.to]),
       scenarios:packet.scenarios,checkpoints:[...packet.checkpoints].sort((a,b)=>a.order-b.order),
       steepDimensions:STEEP.filter(d=>packet.signals.some(s=>s.steep===d)),
@@ -197,12 +240,12 @@
       const image=fallback.find(x=>x.id===s.id)||fallback[i%fallback.length];
       return {id:s.id,name:s.name,kind:s.kind,label:s.kind==='preferred'?'Preferred future · backcasting':'Plausible future',
         subtitle:s.subtitle,lead:s.lead,paragraphs:s.paragraphs,risk:s.risk,response:s.response,
-        watch:s.watch,focus:s.focus,
+        watch:s.watch,focus:s.focus,directions:s.directions||{},milestones:s.milestones||[],
         image:image.image,imageAlt:'Illustrative photo, not evidence for this fictional scenario',
         imageCredit:image.imageCredit,imagePage:image.imagePage};
     });
   }
-  const bridge={version:VERSION,active:false,current:null,error:null,headers:HEADER,normalizeRows,validatePacket,toSource,resolveScenarios};
+  const bridge={version:VERSION,active:false,current:null,error:null,headers:HEADER,optionalHeaders:OPTIONAL,normalizeRows,validatePacket,toSource,resolveScenarios};
   global.ScenarioWorkbookModel=bridge;
   try {
     const stored=global.sessionStorage && global.sessionStorage.getItem(STORAGE);

@@ -45,3 +45,10 @@ These were found or confirmed while stabilizing the Excel import on top of the o
 - The URL hash records the view and filters (for example `#domain=trust` or `#signal=s04&q=cyber`); the default view has no hash. Links name portfolio or workbook IDs, so a link made on an imported workbook only works where that workbook is loaded. Unknown IDs fall back to the default view. Back from a linked signal network returns to the futures view, because earlier steps are not in the link.
 - Inside the portfolio's iframe, Copy link copies the explorer's own address, not the portfolio page's.
 - Zoom is pinch on touch screens and Ctrl + scroll (trackpad pinch) on desktop, up to 4x. One finger keeps scrolling the page until you zoom in. The pinch was tested with synthesized touch events in Chromium, not on a real phone.
+
+## Foresight fields, export and tour (V75)
+
+- Optional columns: Signals `Source`, `Impact`, `Uncertainty`; Scenarios `Signal directions`, `Milestones`. Workbooks without them import as before. The portfolio dataset has none of them, so its dots and arrows look as before; only its Ideal future gained three illustrative milestones.
+- `Source` shows `http(s)` links as links and everything else (for example `INT-07 (interview)`) as plain text. The tool does not check that a research ID exists. Keep participant names out of this column: imported text is shown to anyone who opens the view or a saved image.
+- Save view as image draws the network unzoomed, with its title and a caveat line. Fonts fall back to Arial in the image if the web fonts have not loaded. It was checked in Chromium only.
+- The guided tour (Refine, or `#tour` in the address) drives the real explorer and ends on the opening view. It uses the first domain, its first signal, the second future and the first preferred future of whatever dataset is loaded.
