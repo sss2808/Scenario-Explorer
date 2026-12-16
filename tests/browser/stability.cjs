@@ -150,6 +150,13 @@ async function v74(browser){
   check('v74: a link can open a signal network, and Back leaves it',s3.topicRoot==='s09');
   await q.click('#clear-selection');await settle(q);
   check('v74: Back from a linked signal network returns to the futures view',!(await q.evaluate(()=>__scenarioExplorer.getState().topicRoot)));
+  await q.goto(BASE+'#steep=');await settle(q);
+  check('v74: a link with every STEEP box unchecked reopens with no signals',(await q.evaluate(()=>__scenarioExplorer.getState().count))===0);
+  await q.goto(BASE+'#domain=trust&future=ideal');await settle(q);
+  s3=await q.evaluate(()=>__scenarioExplorer.getState());
+  check('v74: a domain link keeps the selected future (centre image)',s3.mode==='theme'&&s3.scenario==='Ideal');
+  await q.goto(BASE+'#signal=s04&q=zzz');await settle(q);
+  check('v74: a signal network link opens even when a filter hides its root',(await q.evaluate(()=>__scenarioExplorer.getState().topicRoot))==='s04');
   await q.goto(BASE+'#signal=nope&domain=<x>&steep=Bogus');await settle(q);
   s3=await q.evaluate(()=>__scenarioExplorer.getState());
   check('v74: unknown ids in a link fall back safely',s3.mode==='scenario'&&s3.count===40,JSON.stringify({m:s3.mode,c:s3.count}));

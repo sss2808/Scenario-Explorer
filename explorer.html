@@ -818,7 +818,8 @@ window.SCENARIO_EXPLORER_DATA = {
     if(state.rootSignal){q.set('signal',state.rootSignal);if(state.innerFocus)q.set('focus',state.innerFocus);}
     else if(state.mode==='theme')q.set('domain',state.selected);
     else if(state.mode==='overview')q.set('view','overview');
-    else if(state.mode==='scenario'&&state.scenarioIndex!==0)q.set('future',scenarios[state.scenarioIndex].id);
+    // The future also sets the centre image in domain views and is where Back leads, so keep it with any view.
+    if(state.scenarioIndex!==0)q.set('future',scenarios[state.scenarioIndex].id);
     if(state.steep.size!==dims.length)q.set('steep',dims.filter(d=>state.steep.has(d)).join(','));
     if(state.horizon!=='all')q.set('horizon',state.horizon);
     if(state.classification!=='all')q.set('type',state.classification);
@@ -832,7 +833,8 @@ window.SCENARIO_EXPLORER_DATA = {
     // A link describes the whole view: start from unfiltered, then apply what it names.
     state.steep=new Set(dims);state.horizon='all';state.classification='all';state.search='';
     el.year.value='all';el.classification.value='all';el.search.value='';
-    if(q.has('steep')){const keep=q.get('steep').split(','),valid=dims.filter(d=>keep.includes(d));if(valid.length)state.steep=new Set(valid);}
+    // '#steep=' (every dimension unchecked) is a real state; a list naming no known dimension is ignored.
+    if(q.has('steep')){const raw=q.get('steep'),keep=raw.split(','),valid=dims.filter(d=>keep.includes(d));if(!raw||valid.length)state.steep=new Set(valid);}
     const opt=(select,value)=>[...select.options].some(o=>o.value===value);
     if(q.has('horizon')&&opt(el.year,q.get('horizon'))){state.horizon=q.get('horizon');el.year.value=state.horizon;}
     if(q.has('type')&&opt(el.classification,q.get('type'))){state.classification=q.get('type');el.classification.value=state.classification;}
@@ -840,13 +842,15 @@ window.SCENARIO_EXPLORER_DATA = {
     el.steep.querySelectorAll('input').forEach(i=>i.checked=state.steep.has(i.dataset.steep));
     state.rootSignal=null;state.innerFocus=null;state.trail=[];
     const signal=q.get('signal'),domain=q.get('domain'),future=scenarios.findIndex(s=>s.id===q.get('future'));
-    if(signal&&signals.some(s=>s.id===signal&&visible(s))){
+    state.scenarioIndex=future>=0?future:0;
+    // A signal network can stay open after a filter hides its own root, so accept any known signal ID.
+    if(signal&&signals.some(s=>s.id===signal)){
       state.trail=[{root:null,inner:null,mode:'scenario',selected:null}];
       state.rootSignal=signal;state.mode='topic';state.selected=signal;
       const f=q.get('focus');if(f&&signals.some(s=>s.id===f))state.innerFocus=f;
     }else if(domain&&themeById.has(domain)){state.mode='theme';state.selected=domain;}
     else if(q.get('view')==='overview')state.mode='overview';
-    else{state.mode='scenario';state.scenarioIndex=future>=0?future:0;}
+    else state.mode='scenario';
     syncFilterButtons();
     return true;
   }
