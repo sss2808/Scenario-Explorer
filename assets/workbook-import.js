@@ -12,6 +12,11 @@
     return doc;
   }
   function nodes(node,name){return Array.from(node.getElementsByTagNameNS('*',name));}
+  // Text of a shared/inline string: plain and rich-text runs, minus phonetic guides; Excel escapes control characters as _xHHHH_.
+  function cellText(si){
+    return nodes(si,'t').filter(t=>t.parentNode.localName!=='rPh').map(t=>t.textContent||'').join('')
+      .replace(/_x([0-9A-Fa-f]{4})_/g,(_,hex)=>String.fromCharCode(parseInt(hex,16))).replace(/\r\n?/g,'\n');
+  }
   function crcLocation(view,base) {
     if(view.getUint32(base,true)!==0x04034b50)fail('Invalid Excel local ZIP record');
     return base+30+view.getUint16(base+26,true)+view.getUint16(base+28,true);
@@ -60,7 +65,7 @@
     const wb=xml(await entry('xl/workbook.xml'),'xl/workbook.xml');
     const rel=xml(await entry('xl/_rels/workbook.xml.rels'),'workbook relationships');
     const sharedData=await entry('xl/sharedStrings.xml',true);
-    const shared=sharedData?nodes(xml(sharedData,'shared strings'),'si').map(si=>nodes(si,'t').map(t=>t.textContent||'').join('')):[];
+    const shared=sharedData?nodes(xml(sharedData,'shared strings'),'si').map(cellText):[];
     const relationships=new Map(nodes(rel,'Relationship').map(n=>[n.getAttribute('Id'),n.getAttribute('Target')]));
     const tables={};
     for(const sheet of nodes(wb,'sheet')){
@@ -85,7 +90,7 @@
           if(nodes(c,'f').length)fail(name+'!'+address+': formulas are not allowed in importer fields');
           const type=c.getAttribute('t');
           let value='';
-          if(type==='inlineStr'){value=nodes(c,'t').map(t=>t.textContent||'').join('');}
+          if(type==='inlineStr'){value=nodes(c,'is').map(cellText).join('');}
           else {const v=nodes(c,'v')[0]?.textContent||'';value=type==='s'?shared[Number(v)]||'':v;}
           map.set(col,value);
         }
@@ -159,7 +164,13 @@
     panel.appendChild(controls);document.body.appendChild(panel);
     let staged=null;
     toggle.addEventListener('click',()=>{panel.hidden=!panel.hidden;toggle.setAttribute('aria-expanded',String(!panel.hidden));if(!panel.hidden)input.focus();});
-    close.addEventListener('click',()=>{panel.hidden=true;toggle.setAttribute('aria-expanded','false');toggle.focus();});
+    // Clicks in this panel (and Escape) close the Refine popover that holds the toggle, so fall back to the Refine button.
+    function closePanel(){
+      panel.hidden=true;toggle.setAttribute('aria-expanded','false');
+      // Wait for the document click handler, which may hide the Refine popover after this click.
+      setTimeout(()=>(toggle.offsetParent?toggle:document.getElementById('refine-toggle')||toggle).focus(),0);
+    }
+    close.addEventListener('click',closePanel);
     input.addEventListener('change',async()=>{
       apply.disabled=true;staged=null;list.textContent='Reading file locally...';preview.textContent='';
       try {
@@ -176,7 +187,14 @@
     apply.addEventListener('click',()=>{if(staged)model.apply(staged);});
     exportBtn.addEventListener('click',()=>{if(staged||model.current)downloadJson(staged||model.current);else list.textContent='Import a fictional workbook first, then export its JSON.';});
     reset.addEventListener('click',()=>model.reset());
-    document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!panel.hidden){panel.hidden=true;toggle.setAttribute('aria-expanded','false');toggle.focus();}});
+    document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!panel.hidden)closePanel();});
+    // A saved dataset that the explorer cannot draw would otherwise leave Refine (and Restore) unreachable until the tab closes.
+    if(model.active&&!global.__scenarioExplorer){
+      global.sessionStorage.removeItem('scenarioExplorer.radial.v1');
+      notice.textContent='The imported dataset could not be displayed and has been cleared.';
+      list.textContent='Select Restore portfolio to reload the original radial explorer.';
+      panel.hidden=false;toggle.setAttribute('aria-expanded','true');
+    }
   }
   global.ScenarioWorkbookImporter={parseFile,unzipWorkbook};
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',install,{once:true});
