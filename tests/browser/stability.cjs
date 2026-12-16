@@ -59,6 +59,10 @@ async function parity(browser){
       check(`pixel parity, after mouse click on a domain, ${label}`,(await pixelDiff(cur,r,c))===0);
     }
     for(const p of [ref,cur]){await p.goto(p===ref?REF:BASE);await settle(p);}
+    for(const p of [ref,cur]){await p.click('#scenario-options button >> nth=3');await p.mouse.move(2,2);await settle(p);}
+    r=await shot(ref);c=await shot(cur);
+    check(`pixel parity, Ideal future selected, ${label}`,(await pixelDiff(cur,r,c))===0);
+    for(const p of [ref,cur]){await p.goto(p===ref?REF:BASE);await settle(p);}
     await openImport(cur,WB);await apply(cur);await restore(cur);
     c=await shot(cur);r=await shot(ref);fs.writeFileSync(OUT+`parity-${tag}-restored.png`,c);
     check(`pixel parity, after import then Restore portfolio, ${label}`,(await pixelDiff(cur,r,c))===0);
@@ -130,7 +134,8 @@ const expected={
   'empty.xlsx':'reject','random.xlsx':'reject','csv-renamed.xlsx':'reject','plain.csv':'reject','empty.json':'reject','bad.json':'reject',
   'null.json':'reject','array.json':'reject','json-missing-focus.json':'reject','json-paragraphs-string.json':'reject','json-name-number.json':'reject',
   'json-missing-domains.json':'reject','json-domain-null.json':'reject','json-proto.json':'reject','json-window-label-number.json':'reject',
-  'json-scenario-no-paragraphs.json':'reject'
+  'json-scenario-no-paragraphs.json':'reject','json-not-synthetic.json':'reject','zip-size-lie.xlsx':'reject',
+  'reserved-domain-ids.xlsx':'apply'
 };
 async function fixtures(browser){
   const ctx=await browser.newContext({viewport:{width:1440,height:900}});
@@ -145,6 +150,8 @@ async function fixtures(browser){
     if(can&&want==='apply'){
       await apply(p);
       const nav=await p.evaluate(()=>{try{const e=window.__scenarioExplorer,s=e.getState();e.selectTheme(s.domainIds[0]);e.selectSignal(s.signalIds[0]);e.back();e.selectScenario(s.scenarioCount-1);
+        const labels=[...document.querySelectorAll('.theme-label')].map(t=>t.textContent).join('|');
+        if(/Trust and/.test(labels))return 'FAIL portfolio label shown for an imported domain: '+labels;
         return `${s.themeCount} domains, ${s.total} signals, ${s.scenarioCount} futures`;}catch(x){return 'FAIL '+x.message;}});
       ok=ok&&!nav.startsWith('FAIL');detail=nav;
       await p.screenshot({path:OUT+`fixture-${file}.png`});
