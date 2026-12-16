@@ -1,6 +1,6 @@
 # Known limitations (Milestone 2, December 2026)
 
-These were found or confirmed while stabilizing the Excel import on top of the original radial explorer. None of them changes the default portfolio view, which stays pixel-identical to reference commit `f1b3a99` (checked at 1440x900, 1024x768 and 390x844 by `tests/browser/stability.cjs`).
+These were found or confirmed while stabilizing the Excel import on top of the original radial explorer. None of them changes the default portfolio view, which stays pixel-identical to reference commit `f1b3a99` apart from link colours (since the V73 quick wins, links in scenario views are all grey, and in domain views blue marks a signal's main domain) (checked at 1440x900, 1024x768 and 390x844 by `tests/browser/stability.cjs`).
 
 ## Readability with large datasets
 
@@ -35,3 +35,7 @@ These were found or confirmed while stabilizing the Excel import on top of the o
 - Real Windows Chrome file picker and a real phone (tests used Chromium with phone screen sizes and touch).
 - Fullscreen in the portfolio's own page (`se65-explorer` host).
 - Deployment: nothing here has been merged to `main` or deployed.
+
+## Test stability
+
+- The pixel-parity checks occasionally see a few pixels of the centre photo rasterize differently between page loads, also on unchanged `main`. The test re-shoots a failing pair after a reload, up to 3 times, before it reports a difference.
