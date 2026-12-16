@@ -1,0 +1,195 @@
+const fs=require('fs');
+const path=require('path');
+const { chromium }=require('playwright');
+// Milestone 2 stability run: pixel parity, keyboard-only use, mobile layouts, Excel/JSON fixtures,
+// unusual dataset sizes, reset/restore and recovery. Needs Playwright + Chromium (not part of npm test).
+// Serve the repo on :4174 and the untouched reference commit f1b3a99 on :4175, then:
+//   node tests/browser/stability.cjs [outDir]
+// Fixtures: tests/browser/make-fixtures.py builds the openpyxl workbooks. The others were made by hand:
+// libreoffice-resaved.xlsx (the fictional example re-saved by LibreOffice Calc), uppercase-extension.XLSX
+// (a copy of the fictional example), json-*.json (the exported JSON with one field broken), and
+// empty/random/plain/csv-renamed/bad/null/array files.
+const OUT=(process.argv[2]||'browser-evidence/stability')+'/';fs.mkdirSync(OUT,{recursive:true});
+const BASE='http://localhost:4174/explorer.html',REF='http://localhost:4175/explorer.html';
+const FX=path.join(__dirname,'fixtures');
+const WB=path.join(__dirname,'../../examples/scenario_explorer_fictional_workbook.xlsx');
+const results=[];
+const check=(name,ok,detail='')=>{results.push({name,ok:!!ok,detail});console.log((ok?'PASS ':'FAIL ')+name+(detail?' | '+detail:''));};
+const settle=p=>p.waitForTimeout(1300);
+const diagnostics=p=>p.waitForFunction(()=>!/^Reading/.test(document.getElementById('workbook-diagnostics').textContent),null,{timeout:20000});
+
+async function openImport(p,file){
+  if(await p.$eval('#refine-dropdown',e=>e.hidden))await p.click('#refine-toggle');await p.click('#import-excel');
+  await p.setInputFiles('#scenario-file',file);await diagnostics(p);
+}
+async function apply(p){await Promise.all([p.waitForNavigation(),p.click('text=Apply to radial explorer')]);await settle(p);}
+async function restore(p){
+  if(await p.$eval('#import-excel-panel',e=>e.hidden)){
+    if(await p.$eval('#refine-dropdown',e=>e.hidden))await p.click('#refine-toggle');
+    await p.click('#import-excel');
+  }
+  await Promise.all([p.waitForNavigation(),p.click('text=Restore portfolio')]);await settle(p);
+}
+// Pixel count of differences between two PNG buffers, decoded in the page.
+async function pixelDiff(page,a,b){
+  if(a.equals(b))return 0;
+  return page.evaluate(async([x,y])=>{
+    const load=async s=>{const i=new Image();i.src='data:image/png;base64,'+s;await i.decode();return i;};
+    const [A,B]=await Promise.all([load(x),load(y)]);
+    if(A.width!==B.width||A.height!==B.height)return -1;
+    const read=i=>{const c=document.createElement('canvas');c.width=i.width;c.height=i.height;const g=c.getContext('2d');g.drawImage(i,0,0);return g.getImageData(0,0,i.width,i.height).data;};
+    const da=read(A),db=read(B);let n=0;for(let k=0;k<da.length;k+=4)if(da[k]!==db[k]||da[k+1]!==db[k+1]||da[k+2]!==db[k+2])n++;return n;
+  },[a.toString('base64'),b.toString('base64')]);
+}
+
+async function parity(browser){
+  for(const [label,opts] of [['desktop 1440x900',{viewport:{width:1440,height:900}}],['laptop 1024x768',{viewport:{width:1024,height:768}}],
+    ['phone 390x844',{viewport:{width:390,height:844},isMobile:true,hasTouch:true}]]){
+    const ctx=await browser.newContext({...opts,deviceScaleFactor:1});
+    const ref=await ctx.newPage(),cur=await ctx.newPage();
+    await ref.goto(REF);await cur.goto(BASE);await settle(ref);await settle(cur);
+    const shot=p=>p.screenshot();
+    const tag=label.split(' ')[0];
+    let r=await shot(ref),c=await shot(cur);fs.writeFileSync(OUT+`parity-${tag}-default.png`,c);
+    check(`pixel parity, default view, ${label}`,(await pixelDiff(cur,r,c))===0);
+    if(tag!=='phone'){
+      // A mouse click on a domain keeps focus on the redrawn node now; it must not draw a focus ring.
+      for(const p of [ref,cur]){await p.click('[data-node-id="trust"] .node-circle');await p.mouse.move(2,2);await settle(p);}
+      r=await shot(ref);c=await shot(cur);
+      check(`pixel parity, after mouse click on a domain, ${label}`,(await pixelDiff(cur,r,c))===0);
+    }
+    for(const p of [ref,cur]){await p.goto(p===ref?REF:BASE);await settle(p);}
+    await openImport(cur,WB);await apply(cur);await restore(cur);
+    c=await shot(cur);r=await shot(ref);fs.writeFileSync(OUT+`parity-${tag}-restored.png`,c);
+    check(`pixel parity, after import then Restore portfolio, ${label}`,(await pixelDiff(cur,r,c))===0);
+    await ctx.close();
+  }
+}
+
+async function keyboard(browser){
+  const ctx=await browser.newContext({viewport:{width:1440,height:900}});const p=await ctx.newPage();
+  await p.goto(BASE);await settle(p);
+  const focused=()=>p.evaluate(()=>{const a=document.activeElement;if(!a||a===document.body)return null;
+    const r=a.getBoundingClientRect();return {id:a.id||a.getAttribute('data-node-id')||a.textContent.trim().slice(0,30),visible:r.width>0&&r.height>0};});
+  const seen=[];let hidden=[];
+  for(let i=0;i<70;i++){await p.keyboard.press('Tab');const f=await focused();if(!f)break;seen.push(f.id);if(!f.visible)hidden.push(f.id);}
+  check('keyboard: Tab reaches toolbar, all 48 nodes and the panel, with nothing invisible focused',seen.length>=60&&!hidden.length,`${seen.length} stops, invisible: ${hidden.join(',')||'none'}`);
+  await p.focus('[data-node-id="trust"]');await p.keyboard.press('Enter');await settle(p);
+  let f=await focused();check('keyboard: Enter on a domain keeps focus on that domain',f&&f.id==='trust',JSON.stringify(f));
+  await p.focus('[data-node-id="s01"]');await p.keyboard.press('Enter');await settle(p);
+  f=await focused();check('keyboard: Enter on a signal opens its topic and moves focus to Back',f&&f.id==='clear-selection',JSON.stringify(f));
+  await p.keyboard.press('Enter');await settle(p);
+  check('keyboard: Back returns to the previous view',(await p.evaluate(()=>__scenarioExplorer.getState().mode))==='theme');
+  // Import without a mouse. The OS file dialog cannot be driven, so the file is set on the focused input.
+  await p.focus('#refine-toggle');await p.keyboard.press('Enter');
+  await p.focus('#import-excel');await p.keyboard.press('Enter');
+  f=await focused();check('keyboard: opening Import moves focus to the file chooser',f&&f.id==='scenario-file');
+  await p.keyboard.press('Escape');await p.waitForTimeout(50);
+  f=await focused();check('keyboard: Escape closes Import and focus lands on a visible control',f&&f.visible,JSON.stringify(f));
+  await p.focus('#refine-toggle');await p.keyboard.press('Enter');await p.focus('#import-excel');await p.keyboard.press('Enter');
+  await p.setInputFiles('#scenario-file',WB);await diagnostics(p);
+  await p.keyboard.press('Tab');f=await focused();
+  check('keyboard: Tab from the file chooser reaches Apply',f&&f.id==='Apply to radial explorer',JSON.stringify(f));
+  await Promise.all([p.waitForNavigation(),p.keyboard.press('Enter')]);await settle(p);
+  check('keyboard: Enter on Apply loads the imported dataset',(await p.evaluate(()=>__scenarioExplorer.getState().themeCount))===5);
+  await p.focus('#refine-toggle');await p.keyboard.press('Enter');await p.focus('#import-excel');await p.keyboard.press('Enter');
+  await p.focus('text=Close');await p.keyboard.press('Enter');await p.waitForTimeout(50);
+  f=await focused();check('keyboard: Close returns focus to a visible control',f&&f.visible,JSON.stringify(f));
+  await restore(p);await ctx.close();
+}
+
+async function mobile(browser){
+  for(const [label,vp] of [['390x844',{width:390,height:844}],['320x640',{width:320,height:640}],['768x1024',{width:768,height:1024}],['844x390 landscape',{width:844,height:390}]]){
+    const ctx=await browser.newContext({viewport:vp,isMobile:true,hasTouch:true,deviceScaleFactor:1});const p=await ctx.newPage();
+    const errs=[];p.on('pageerror',e=>errs.push(e.message));
+    await p.goto(BASE);await settle(p);
+    const overflow=()=>p.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth);
+    check(`mobile ${label}: no sideways page scroll before import`,(await overflow())===0);
+    await p.tap('#refine-toggle');await p.tap('#import-excel');
+    await p.setInputFiles('#scenario-file',WB);await diagnostics(p);
+    const fit=await p.evaluate(()=>{const P=document.getElementById('import-excel-panel'),r=P.getBoundingClientRect();
+      return r.left>=0&&r.right<=innerWidth&&r.top>=0&&(r.bottom<=innerHeight||P.scrollHeight>P.clientHeight);});
+    check(`mobile ${label}: import panel fits on screen (or scrolls)`,fit);
+    await p.screenshot({path:OUT+`mobile-${label.split(' ')[0]}-panel.png`});
+    await Promise.all([p.waitForNavigation(),p.tap('text=Apply to radial explorer')]);await settle(p);
+    check(`mobile ${label}: no sideways page scroll after import`,(await overflow())===0);
+    const s=await p.evaluate(()=>__scenarioExplorer.getState());
+    await p.tap(`[data-node-id="${s.domainIds[0]}"] .node-circle`);await settle(p);
+    check(`mobile ${label}: tapping an imported domain selects it`,(await p.evaluate(()=>__scenarioExplorer.getState().mode))==='theme');
+    await p.screenshot({path:OUT+`mobile-${label.split(' ')[0]}-imported.png`,fullPage:true});
+    check(`mobile ${label}: no page errors`,!errs.length,errs.join('; '));
+    await restore(p);await ctx.close();
+  }
+}
+
+const expected={
+  'libreoffice-resaved.xlsx':'apply','openpyxl-sharedstrings.xlsx':'apply','excel-date-cell.xlsx':'apply','uppercase-extension.XLSX':'apply',
+  'extra-column-reordered.xlsx':'apply','sheet-order-extra-sheet.xlsx':'apply','whitespace-and-float.xlsx':'apply','focus-list-spacing.xlsx':'apply',
+  'no-angles.xlsx':'apply','minimal-1-1-1-1.xlsx':'apply','two-domains.xlsx':'apply','medium-12-60-8-6.xlsx':'apply','max-80-800-30-30.xlsx':'apply',
+  'over-limit-81-domains.xlsx':'reject','long-names.xlsx':'reject','formula.xlsx':'reject','missing-sheet.xlsx':'reject','missing-column.xlsx':'reject',
+  'empty.xlsx':'reject','random.xlsx':'reject','csv-renamed.xlsx':'reject','plain.csv':'reject','empty.json':'reject','bad.json':'reject',
+  'null.json':'reject','array.json':'reject','json-missing-focus.json':'reject','json-paragraphs-string.json':'reject','json-name-number.json':'reject',
+  'json-missing-domains.json':'reject','json-domain-null.json':'reject','json-proto.json':'reject','json-window-label-number.json':'reject',
+  'json-scenario-no-paragraphs.json':'reject'
+};
+async function fixtures(browser){
+  const ctx=await browser.newContext({viewport:{width:1440,height:900}});
+  for(const [file,want] of Object.entries(expected)){
+    const p=await ctx.newPage();const errs=[];p.on('pageerror',e=>errs.push(e.message));
+    await p.goto(BASE);await p.waitForTimeout(300);
+    await openImport(p,path.join(FX,file));
+    const diag=await p.textContent('#workbook-diagnostics');
+    const can=!(await p.$eval('text=Apply to radial explorer',e=>e.disabled));
+    let detail=diag.split('\n')[0].slice(0,110);
+    let ok=(want==='apply')===can&&!/Cannot read|is not a function|undefined/.test(diag);
+    if(can&&want==='apply'){
+      await apply(p);
+      const nav=await p.evaluate(()=>{try{const e=window.__scenarioExplorer,s=e.getState();e.selectTheme(s.domainIds[0]);e.selectSignal(s.signalIds[0]);e.back();e.selectScenario(s.scenarioCount-1);
+        return `${s.themeCount} domains, ${s.total} signals, ${s.scenarioCount} futures`;}catch(x){return 'FAIL '+x.message;}});
+      ok=ok&&!nav.startsWith('FAIL');detail=nav;
+      await p.screenshot({path:OUT+`fixture-${file}.png`});
+      await restore(p);
+    }
+    check(`fixture ${file}: ${want}`,ok&&!errs.length,detail+(errs.length?' | errors: '+errs.join('; '):''));
+    await p.close();
+  }
+  await ctx.close();
+}
+
+async function resetAndRecovery(browser){
+  const ctx=await browser.newContext({viewport:{width:1440,height:900}});const p=await ctx.newPage();
+  await p.goto(BASE);await settle(p);await openImport(p,WB);await apply(p);
+  await p.reload();await settle(p);
+  check('reset: imported dataset survives a reload in the same tab',(await p.evaluate(()=>__scenarioExplorer.getState().themeCount))===5);
+  const other=await (await browser.newContext()).newPage();await other.goto(BASE);await settle(other);
+  check('reset: a new browser session still opens the portfolio',(await other.evaluate(()=>__scenarioExplorer.getState().themeCount))===8);
+  await p.click('#steep-toggle');await p.uncheck('#steep-filters input >> nth=0');await p.click('#refine-toggle');
+  const h=await p.$$eval('#horizon-select option',o=>o.map(x=>x.value));await p.selectOption('#horizon-select',h[1]);
+  await p.click('#reset-filters');await settle(p);
+  const s=await p.evaluate(()=>__scenarioExplorer.getState());
+  check('reset: Reset filters shows every imported signal again',s.count===s.total,`${s.count} of ${s.total}`);
+  await restore(p);
+  check('reset: Restore portfolio returns the 8-domain portfolio and clears the saved import',
+    (await p.evaluate(()=>[__scenarioExplorer.getState().themeCount,sessionStorage.getItem('scenarioExplorer.radial.v1')]))+''==='8,');
+  // Recovery: a saved import the explorer cannot draw must not strand the user.
+  await openImport(p,WB);await apply(p);
+  await p.addInitScript(()=>Object.defineProperty(window,'__scenarioExplorer',{configurable:true,get(){return undefined;},set(){}}));
+  await p.reload();await p.waitForTimeout(800);
+  const panelShown=await p.$eval('#import-excel-panel',e=>!e.hidden);
+  check('recovery: if the explorer cannot draw a saved import, the Restore panel opens and the import is cleared',
+    panelShown&&(await p.evaluate(()=>sessionStorage.getItem('scenarioExplorer.radial.v1')))===null);
+  await ctx.close();
+}
+
+(async()=>{
+  const browser=await chromium.launch();
+  const only=process.env.ONLY;
+  for(const section of [parity,keyboard,mobile,fixtures,resetAndRecovery].filter(f=>!only||f.name===only)){
+    try{await section(browser);}catch(e){check(section.name+' crashed',false,e.message.split('\n')[0]);}
+  }
+  await browser.close();
+  fs.writeFileSync(OUT+'results.json',JSON.stringify(results,null,1));
+  const failed=results.filter(r=>!r.ok).length;
+  console.log(`\n${results.length-failed} passed, ${failed} failed`);
+  process.exit(failed?1:0);
+})();
