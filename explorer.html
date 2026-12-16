@@ -386,6 +386,7 @@ window.SCENARIO_EXPLORER_DATA = {
     presentation: window.d3 ? 'D3 v7' : 'native SVG fallback'
   };
   el.total.textContent=signals.length;
+  if(window.ScenarioWorkbookModel?.active)el.svg.setAttribute('aria-label',`${themes.length} system domains surrounded by ${signals.length} signals. Select a domain or signal to explore their connections.`);
   const NS='http://www.w3.org/2000/svg';
   const cx=500, cy=398, radius=270, innerRadius=148;
   const rad = a => Math.PI*a/180;
@@ -491,8 +492,10 @@ window.SCENARIO_EXPLORER_DATA = {
     return [c>0?30:-30,s>0.3?15:s<-0.3?-12:-8,c>0?'start':'end'];
   }
   function labelForTheme(g,t){
-    const [dx,dy,anchor]=themeOffsets[t.id]||themeOffsetFromAngle(t.angle);
-    const lines=themeLines[t.id]||wrapName(t.name,12);
+    // Hand-tuned label positions belong to the portfolio only; imported IDs may reuse those names (or 'constructor').
+    const tuned=!window.ScenarioWorkbookModel?.active&&Object.hasOwn(themeOffsets,t.id);
+    const [dx,dy,anchor]=tuned?themeOffsets[t.id]:themeOffsetFromAngle(t.angle);
+    const lines=tuned&&Object.hasOwn(themeLines,t.id)?themeLines[t.id]:wrapName(t.name,12);
     const tx=create('text',{class:'theme-label',x:dx,y:dy,'text-anchor':anchor});
     lines.forEach((word,i)=> tx.appendChild(create('tspan',{x:dx,dy:i===0?0:17},word)));
     g.appendChild(tx);
@@ -598,6 +601,7 @@ window.SCENARIO_EXPLORER_DATA = {
     const node=[...el.svg.querySelectorAll('.node-click[data-node-id]')].find(n=>n.getAttribute('data-node-id')===focusedId&&n.getAttribute('tabindex')==='0');
     if(node)node.focus({preventScroll:true});
     else if(!el.resetFocus.hidden)el.resetFocus.focus({preventScroll:true});
+    else el.svg.querySelector('.node-click[tabindex="0"]')?.focus({preventScroll:true});
   }
   function renderGraph(instant=false){
     const previous=snapshotPositions();
@@ -746,7 +750,7 @@ window.SCENARIO_EXPLORER_DATA = {
       el.title.textContent=s.name;el.subtitle.textContent=s.subtitle;el.eyebrow.textContent=s.label;
       el.content.innerHTML=`<h3>${htmlEscape(s.lead)}</h3>`+contextSections(s)
         +((s.id==='ideal'&&!window.ScenarioWorkbookModel?.active)?`<div class="detail-divider"></div><h4 class="detail-subhead">Illustrative future artifact</h4><p>An imagined equipment qualification record connects specifications, evidence and responsible decisions. This is a speculative design placeholder, not an existing technology or forecast.</p>`:'')
-        +`<p class="detail-disclaimer">${(s.id==='ideal'||s.kind==='preferred')?'A preferred future for backcasting, not a prediction.':'A plausible structural scenario, not a prediction.'} Evidence links are illustrative.</p>`;
+        +`<p class="detail-disclaimer">${window.ScenarioWorkbookModel?.active?(s.kind==='preferred'?'A preferred future for backcasting, not a prediction.':'A plausible structural scenario, not a prediction.'):(s.id==='ideal'?'Ideal is a preferred outcome for backcasting, not a prediction.':'A plausible structural scenario, not a prediction.')} Evidence links are illustrative.</p>`;
       const credit=document.createElement('p');credit.className='scenario-photo-credit';
       const link=document.createElement('a');link.href=s.imagePage;link.target='_blank';link.rel='noopener noreferrer';link.textContent='Photo: '+s.imageCredit;
       credit.appendChild(link);el.content.appendChild(credit);
