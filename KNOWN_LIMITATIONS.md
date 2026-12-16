@@ -4,7 +4,7 @@ These were found or confirmed while stabilizing the Excel import on top of the o
 
 ## Readability with large datasets
 
-- The importer accepts up to 80 domains, 800 signals, 30 futures and 30 time windows. All of these load and stay usable without errors, but the radial layout is designed for the portfolio's size (8 domains, 40 signals, 4 futures). Above roughly 12 domains or 60 signals, labels start to overlap. Above roughly 8 futures, the future buttons run past the toolbar and must be scrolled sideways (there is no visible scroll hint, the same as the original toolbar on narrow phones).
+- The importer accepts up to 80 domains, 800 signals, 30 futures and 30 time windows. All of these load and stay usable without errors, but the radial layout is designed for the portfolio's size (8 domains, 40 signals, 4 futures). Since V74, above 60 signals the outer names show only on hover, keyboard focus, selection or when 40 or fewer signals are highlighted; above 12 domains domain names get smaller, and above 20 they also show only on hover, focus or highlight. Nodes themselves still crowd at the largest sizes. Above roughly 8 futures, the future buttons run past the toolbar and must be scrolled sideways (there is no visible scroll hint, the same as the original toolbar on narrow phones).
 - Domains are placed by their `Angle` column. Two domains with the same or very close angles will overlap; leaving `Angle` blank spaces them evenly.
 - Names are limited to 60 characters. A single very long word (with no spaces) can still run outside its label area, because labels only wrap at spaces.
 
@@ -19,7 +19,7 @@ These were found or confirmed while stabilizing the Excel import on top of the o
 
 - The operating system's file dialog cannot be automated, so keyboard use of the file chooser was checked by focus order only; the rest of the import (Refine, Import Excel, Apply, Close, Escape) was driven by keyboard alone.
 - Applying an import, or Restore portfolio, reloads the page, so focus returns to the top of the page afterward.
-- Signal and domain nodes are reached with Tab one by one (61 stops for the portfolio). There are no arrow-key shortcuts between nodes.
+- Since V74 each ring is a single Tab stop; arrow keys move around the ring and Home/End jump to its ends. Escape steps back out of a signal network.
 - No automated screen-reader pass (VoiceOver, NVDA) has been run.
 
 ## Data handling
@@ -39,3 +39,9 @@ These were found or confirmed while stabilizing the Excel import on top of the o
 ## Test stability
 
 - The pixel-parity checks occasionally see a few pixels of the centre photo rasterize differently between page loads, also on unchanged `main`. The test re-shoots a failing pair after a reload, up to 3 times, before it reports a difference.
+
+## Links and zoom (V74)
+
+- The URL hash records the view and filters (for example `#domain=trust` or `#signal=s04&q=cyber`); the default view has no hash. Links name portfolio or workbook IDs, so a link made on an imported workbook only works where that workbook is loaded. Unknown IDs fall back to the default view. Back from a linked signal network returns to the futures view, because earlier steps are not in the link.
+- Inside the portfolio's iframe, Copy link copies the explorer's own address, not the portfolio page's.
+- Zoom is pinch on touch screens and Ctrl + scroll (trackpad pinch) on desktop, up to 4x. One finger keeps scrolling the page until you zoom in. The pinch was tested with synthesized touch events in Chromium, not on a real phone.
