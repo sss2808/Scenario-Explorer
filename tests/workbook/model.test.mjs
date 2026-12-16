@@ -64,3 +64,21 @@ test('non-fixed scenario/checkpoint counts remain valid',()=>{
   t.Signals.forEach(s=>{s['Time window ID']='near';});
   assert.equal(errors(t).length,0,JSON.stringify(errors(t)));
 });
+test('Excel date serial in Reference date is read as the calendar date',()=>{
+  const t=copy();t.Project[0]['Reference date']='46023';
+  const r=model.normalizeRows(t);assert.equal(r.errors.length,0,JSON.stringify(r.errors));
+  assert.equal(r.packet.project.referenceDate,'2026-01-01');
+});
+test('hand-edited JSON with wrong field types gets diagnostics instead of crashing',()=>{
+  const good=model.normalizeRows(tabs()).packet;
+  const mutate=f=>{const p=JSON.parse(JSON.stringify(good));f(p);return model.validatePacket(p);};
+  for(const f of [p=>delete p.scenarios[0].focus,p=>p.domains[0].paragraphs='text',p=>p.signals[0].name=42,
+    p=>p.domains.push(null),p=>p.project.title={},p=>p.checkpoints[0].label=2026,p=>p.links='none']){
+    let issues;assert.doesNotThrow(()=>{issues=mutate(f);});
+    assert.ok(issues.length>0,f.toString());
+  }
+});
+test('overlong names are rejected so labels stay inside the network',()=>{
+  const t=copy();t.Signals[0].Name='x'.repeat(61);
+  assert.ok(errors(t).some(e=>e.sheet==='Signals'&&e.column==='Name'));
+});
